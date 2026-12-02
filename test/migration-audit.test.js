@@ -5,6 +5,7 @@ const http = require('node:http');
 const { PGlite } = require('@electric-sql/pglite');
 const { collectAudit } = require('../migration/read-only-audit');
 const { configuration, handler } = require('../migration/audit-service');
+const job = require('../migration/audit-job');
 
 test('audit reads one PostgreSQL snapshot, preserves exact amounts and reports scope gaps without exporting personal data', async () => {
   const db = new PGlite();
@@ -88,6 +89,19 @@ test('failed rollback destroys the connection without masking the original error
 const env = () => ({VIVID_MIGRATION_AUDIT:'read-only', DATABASE_URL:'postgres://example:unused@db.example.invalid:5432/app',
   AUDIT_EXPECTED_HOST:'db.example.invalid', AUDIT_EXPECTED_PORT:'5432',
   AUDIT_ACCESS_TOKEN:'a'.repeat(64), AUDIT_EXPIRES_AT:new Date(Date.now()+3600000).toISOString()});
+
+test('internal job refuses the wrong target before connecting and closes its pool after failure', async()=>{
+  let constructed = false, ended = false;
+  class Pool {
+    constructor(config) { constructed = true; assert.match(config.options, /default_transaction_read_only=on/); }
+    async connect() { throw new Error('Synthetic connection failure'); }
+    async end() { ended = true; }
+  }
+  await assert.rejects(job.run({...env(),AUDIT_EXPECTED_HOST:'wrong.invalid'},Pool,()=>assert.fail('No report expected')));
+  assert.equal(constructed,false);
+  await assert.rejects(job.run(env(),Pool,()=>assert.fail('No report expected')),/Synthetic connection failure/);
+  assert.equal(ended,true);
+});
 
 test('audit refuses a missing mode, mismatched database, weak token or expired access',()=>{
   assert.equal(configuration(env()).url.hostname,'db.example.invalid');
