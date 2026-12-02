@@ -83,5 +83,5 @@ async function start() {
   } catch (e) { await stop(); throw e; }
 }
 
-if (require.main === module) start().catch(e=>{console.error('Synthetic staging startup failed:',e.code || e.message);process.exitCode=1;});
+if (require.main === module) start().catch(e=>{console.error('Synthetic staging startup failed:',e.code||'ERROR',String(e.message).slice(0,500));process.exitCode=1;});
 module.exports = {bootstrap,start};

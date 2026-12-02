@@ -19,7 +19,12 @@ async function verify(origin,password) {
   const adminPage=await get('/platform-admin',admin);assert.equal(adminPage.status,200);assert.match(await adminPage.text(),/Platform Admin/);evidence.push('native-platform-admin-login');
   const sponsor=await login('sponsor-a');
   const setup=await get('/my-setup',sponsor);assert.equal(setup.status,200);assert.match(await setup.text(),/My Setup/);evidence.push('native-advertiser-my-setup');
-  const sponsorAdmin=await get('/platform-admin',sponsor);assert.ok([302,403].includes(sponsorAdmin.status));evidence.push('advertiser-admin-denied');
+  const sponsorAdmin=await get('/platform-admin',sponsor);
+  // The current native requireSuperAdmin responds with a 200 denial body.
+  // Preserve that baseline while requiring an actual denial, never an admin page.
+  const sponsorAdminBody=await sponsorAdmin.text();
+  assert.ok([302,403].includes(sponsorAdmin.status)||(sponsorAdmin.status===200&&sponsorAdminBody.trim()==='Access denied'),'Advertiser must not receive the admin page');
+  evidence.push('advertiser-admin-denied');
   const owner=await login('owner-a','/org-login',1);
   const own=await get('/org-organization/1',owner);assert.equal(own.status,200);assert.match(await own.text(),/Synthetic School A/);evidence.push('native-organization-login');
   for (const name of ['manager-a','reader-a']) {
