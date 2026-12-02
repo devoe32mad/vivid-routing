@@ -48,6 +48,27 @@ Local verification: `node --test test/staging-baseline.test.js` after installing
 development dependencies. Deployment uses production dependencies and the explicit
 staging start command; never run the repository's legacy `npm start` in staging.
 
+## Verified checkpoint — December 2, 2026
+
+The staging app is pinned to commit `220ba417ead802c6aa868cf3e5ccc392a7fb25a2`.
+Deployment `916241bb-0f1a-4278-b963-456dacd5a678` passed all 12 native checks at
+17:25 UTC. The staging database backup `f99cf994-cff2-4bd5-b9a8-bab099bcf8d5`
+completed at 17:27 UTC. A temporary recovery job changed only the marker and
+confirmed the fixture hash was unchanged; that job was then removed.
+
+Restoring this staging backup completed at 17:33 UTC. After the app restart,
+the 17:34:19 UTC readiness record showed `baseline`, identical record counts and
+the same fixture hash, with all 12 checks passing again. Both staging services
+are successful, and there are no pending environment changes. The prior staging
+volume remains unattached as a recovery safeguard. Raw evidence is retained
+privately; no production records or credentials are in this repository.
+
+The checks cover platform, organization, location-manager, read-only and advertiser
+login paths, selected foreign-organization denials, native advertiser My Setup,
+and disabled email/maintenance routes. They do not certify every role or POST
+write restriction, full invitation delivery, workflow migration, or financial
+reconciliation. Production main and the original live deployments remain unchanged.
+
 ## Fresh-install schema drift
 
 The first native organization-page check exposed missing inventory availability
