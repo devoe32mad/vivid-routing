@@ -47,3 +47,19 @@ separate release gates.
 Local verification: `node --test test/staging-baseline.test.js` after installing
 development dependencies. Deployment uses production dependencies and the explicit
 staging start command; never run the repository's legacy `npm start` in staging.
+
+## Fresh-install schema drift
+
+The first native organization-page check exposed missing inventory availability
+fields. Comparison with the read-only audit found 21 nullable fields missing from
+native `initDb`, plus the campaign brief table maintained by a separate route
+initializer. `schema-gaps.js` adds those definitions through a checksummed,
+transactional staging migration and reuses the brief initializer's static DDL.
+It imports no records and does not modify production.
+
+Production also has older column type/nullability differences, particularly on
+advertising requests and location monetary/exposure fields. The synthetic baseline
+is not a full schema clone. Exact types, lengths, precision, defaults, constraints
+and indexes must be captured and reconciled before business-data rehearsal. The
+native admin guard's legacy HTTP 200 `Access denied` response is recorded as a
+denial only when its body matches exactly; it is not treated as an admin success.

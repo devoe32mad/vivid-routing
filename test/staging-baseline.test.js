@@ -45,6 +45,8 @@ test('native schema initializes synthetic records once and preserves them on res
     assert.equal((await db.query('SELECT count(*)::int n FROM organization_sales_reps')).rows[0].n,0);
     assert.equal((await db.query('SELECT count(*)::int n FROM contracts')).rows[0].n,0);
     assert.equal((await db.query('SELECT count(*)::int n FROM events')).rows[0].n,0);
+    await db.query('SELECT available_from,available_until FROM organization_opportunities LIMIT 0');
+    await db.query('SELECT reference,requested_channels FROM marketplace_campaign_briefs LIMIT 0');
     const passwords=(await db.query('SELECT password FROM users')).rows.map(r=>r.password);
     assert.ok(passwords.every(p=>p.startsWith('scrypt$')&&!p.includes(config.STAGING_QA_PASSWORD)));
     const baseline=await require('../staging/recovery').inspect(client);
@@ -57,6 +59,7 @@ test('native schema initializes synthetic records once and preserves them on res
     assert.equal((await require('../staging/recovery').inspect(client)).fixtureHash,changed.fixtureHash);
     assert.equal((await db.query('SELECT next_action FROM advertisers WHERE id=1')).rows[0].next_action,'Keep this saved work');
     assert.equal((await db.query('SELECT count(*)::int n FROM users')).rows[0].n,6);
+    assert.equal((await db.query('SELECT count(*)::int n FROM vivid_staging_schema_migrations')).rows[0].n,1);
   }finally{if(oldPassword===undefined)delete process.env.STAGING_QA_PASSWORD;else process.env.STAGING_QA_PASSWORD=oldPassword;await db.close();}
 });
 

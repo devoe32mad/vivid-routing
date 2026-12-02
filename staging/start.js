@@ -46,6 +46,7 @@ async function bootstrap(pool, prepared) {
         [orgs.a,space,ids[name],name==='reader-a'?'read_only':'manager',name!=='reader-a']);
       await client.query('UPDATE users SET advertiser_customer_id=id WHERE id=$1',[ids['sponsor-a']]);
     }
+    await require('./schema-gaps').apply(client);
     await client.query('COMMIT');
   } catch (e) { await client.query('ROLLBACK'); throw e; }
   finally { client.release(); }
