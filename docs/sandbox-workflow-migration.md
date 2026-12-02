@@ -2,7 +2,7 @@
 
 December 2, 2026
 
-Status: scope and implementation sequence recorded. No runtime changes, data imports, permission changes or production deployment have been made by this branch.
+Status: scope and implementation sequence recorded; the authorized read-only live database audit and manual backup are complete. The temporary internal audit service has been removed. No live application changes, data imports or permission changes have been made by this branch. Restore rehearsal and the staging application remain outstanding; see `migration-preflight.md`.
 
 Production baseline: `devoe32mad/vivid-routing` main `cc19111e4ebf646522e8b8c5e141c6b30a7a6048`, verified against GitHub on December 2. Integration branch: `integration/sandbox-workflow-20261202`.
 
@@ -71,4 +71,4 @@ The sandbox host always creates an isolated PGlite database and seeds fixtures; 
 
 Sandbox campaign schedule demonstrations and `vivid_connected_test_*` tables are not native live campaign scheduling or measured analytics. If exposed in the migrated builder, scheduling must use native campaigns/assignments/schedules and existing plan permissions; test scans must never be imported as customer results.
 
-Current verification covers source inspection and previously documented isolated journey checks. Live schema inspection, genuine-record classification, PostgreSQL staging, migration rehearsal, full permissions testing and production rollout remain outstanding. No migration date or production-readiness claim is implied by this document.
+Current verification covers source inspection, previously documented isolated journey checks, a live read-only schema/aggregate audit and a completed manual volume backup. The fresh private PostgreSQL staging service is running. Isolated restore validation, genuine-record classification, the staging application, migration rehearsal, full permissions testing and production rollout remain outstanding. No migration date or production-readiness claim is implied by this document.
