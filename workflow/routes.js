@@ -6,7 +6,7 @@ const validDate=require('../responsibility-store').validDate;
 function token(req){return req.session.workflowCsrf||(req.session.workflowCsrf=crypto.randomBytes(24).toString('hex'));}
 function checkToken(req){const actual=String(req.body?.csrf||''),expected=req.session?.workflowCsrf;if(!expected||!/^[0-9a-f]{48}$/.test(actual)||actual.length!==expected.length||!crypto.timingSafeEqual(Buffer.from(actual),Buffer.from(expected)))throw fail('Reload the form before saving.');}
 async function transaction(pool,fn){const client=await pool.connect();try{await client.query('BEGIN');const value=await fn((sql,params)=>client.query(sql,params));await client.query('COMMIT');return value;}catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}}
-function mount(app,{q,pool}){
+function mount(app,{q,pool,providers={}}){
  const handle=fn=>async(req,res,next)=>{try{res.set('Cache-Control','private, no-store');await fn(req,res,next);}catch(e){if(!e.status)console.error('Workflow request failed:',e.code||e.message);res.status(e.status||500).send(view.h(e.status?e.message:'Unable to load this workspace. Please try again.'));}};
  const show=(title,render,explicit)=>handle(async(req,res)=>{const s=await access(req,q,explicit?req.params.id:undefined),d=await data.load(q,s);if(req.query.stage&&!data.stages.includes(req.query.stage))throw fail('Unknown stage.',400);if(req.query.view&&!['all','mine'].includes(req.query.view))throw fail('Unknown work view.',400);res.send(view.page(s,title,render(s,d,req.query,token(req))));});
  app.get('/org-organization/:id',show('Overview',view.overview,true));
@@ -32,6 +32,7 @@ function mount(app,{q,pool}){
  if(!result.rows.length)throw fail('This record changed since you opened it. Reload before saving.',409);
  await query('INSERT INTO contract_activity(organization_id,advertiser_id,sales_opportunity_id,user_id,activity_type,comment) VALUES($1,$2,$3,$4,$5,$6)',[s.organizationId,r.advertiser_id,kind==='opportunity'?r.id:r.sales_opportunity_id,s.actor,kind==='opportunity'?'Sales stage changed':'Follow-up updated',description]);
  return view.url(s,'/org-sponsors/'+r.advertiser_id,{[kind]:r.id,saved:1});});res.redirect(303,target);}));
- require('./campaign-routes').mount(app,{q,pool,token,checkToken,transaction});
+ require('./campaign-routes').mount(app,{q,pool,token,checkToken,transaction,providers});
+ require('./discovery-routes').mount(app,{q,pool,token,checkToken,transaction,providers});
 }
 module.exports={mount,transaction};

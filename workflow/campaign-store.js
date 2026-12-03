@@ -42,7 +42,7 @@ async function save(q,s,d,body,existing){
  else{row=(await q(`INSERT INTO organization_campaign_plans(owner_user_id,inventory_snapshot,quoted_price,pricing_unit,term_length,term_unit,recipient_email,email_subject,email_body,due_date,status,created_by,updated_by,organization_id,inventory_id,advertiser_id,location_id,estimated_total) VALUES($1,$2::jsonb,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12,$13,$14,$15,$16,$17) ON CONFLICT(organization_id,inventory_id,advertiser_id) DO NOTHING RETURNING *`,[...params,s.organizationId,i.id,a.id,i.space_id,p.estimated_total])).rows[0];}
  if(!row)throw fail('A saved plan already exists or was updated. Reopen it from Campaign Builder.',409);
  // Drafts never create or alter CRM values. Only an explicitly reviewed plan creates a link.
- if(p.status==='Reviewed'&&!row.sales_opportunity_id){
+ if(p.status==='Reviewed'&&d.settings.crm_enabled&&!row.sales_opportunity_id){
   const matches=(await q('SELECT id FROM advertiser_sales_opportunities WHERE organization_id=$1 AND advertiser_id=$2 AND organization_opportunity_id=$3',[s.organizationId,a.id,i.id])).rows;
   let op;
   if(matches.length){

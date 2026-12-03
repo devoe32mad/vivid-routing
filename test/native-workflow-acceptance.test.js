@@ -31,11 +31,15 @@ test('native login and Campaign Builder wait for persisted sessions and resume e
   server=await new Promise(resolve=>{const s=native.exports.app.listen(0,'127.0.0.1',()=>resolve(s));});
   const origin='http://127.0.0.1:'+server.address().port;
   const checks=await load('./staging/verify').verify(origin,process.env.STAGING_QA_PASSWORD,fixture);
-  assert.equal(checks.length,31);
+  assert.equal(checks.length,40);
+  const receipts=(await query('SELECT id,status,plan_version FROM organization_outreach_proposals ORDER BY id')).rows;
+  const discovery=(await query('SELECT id,advertiser_id,plan_id,version FROM organization_sponsor_candidates ORDER BY id')).rows;
   const before=(await query('SELECT id,version,sales_opportunity_id,task_id FROM organization_campaign_plans')).rows;
-  assert.equal(before.length,1);
+  assert.equal(before.length,2);
   const repeated=await load('./staging/verify').verify(origin,process.env.STAGING_QA_PASSWORD,fixture);
-  assert.equal(repeated.length,31);
+  assert.equal(repeated.length,40);
+  assert.deepEqual((await query('SELECT id,status,plan_version FROM organization_outreach_proposals ORDER BY id')).rows,receipts);
+  assert.deepEqual((await query('SELECT id,advertiser_id,plan_id,version FROM organization_sponsor_candidates ORDER BY id')).rows,discovery);
   assert.deepEqual((await query('SELECT id,version,sales_opportunity_id,task_id FROM organization_campaign_plans')).rows,before);
  }finally{
   if(server)await new Promise(resolve=>server.close(resolve));

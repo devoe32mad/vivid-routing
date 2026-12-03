@@ -9,7 +9,7 @@ December 3, 2026. This is the saved-plan portion of Campaign Builder, enabled on
 3. Prepare the outreach draft. Inventory price, billing unit, term, contact and existing responsibility data prefill the form. A price of zero stays zero; a missing price stays unconfirmed.
 4. Save a draft and resume it later, or explicitly mark a complete draft reviewed. The page confirms that nothing was sent.
 
-Draft-only saves do not create CRM opportunities or tasks. Marking a draft reviewed creates one native opportunity and follow-up when none exists for the advertiser/placement, or links an explicitly selected existing opportunity and reuses its open follow-up. Existing CRM value, stage, owner and task are retained. Subsequent draft changes do not silently rewrite linked CRM records. These actions do not reserve inventory or create contracts, payments, QR codes, native campaigns or scan events. CRM-off organizations can still use the plan workflow; CRM data remains stored.
+Draft-only saves do not create CRM opportunities or tasks. With CRM enabled, marking a draft reviewed creates one native opportunity and follow-up when none exists for the advertiser/placement, or links an explicitly selected existing opportunity and reuses its open follow-up. Existing CRM value, stage, owner and task are retained. Subsequent draft changes do not silently rewrite linked CRM records. These actions do not reserve inventory or create contracts, payments, QR codes, native campaigns or scan events. CRM-off organizations can still use the plan workflow; CRM data remains stored.
 
 ## Integrity and permissions
 
@@ -34,3 +34,7 @@ The initial deployment stopped on an HTTP access assertion. A subsequent diagnos
 Verified deployment: `58cd58ce17dffa2a6733436b628da38c979ed213`, Railway deployment `9d6a8569-d22b-464a-bf2d-f1915a681350`. All 31 native login/HTTP acceptance checks passed against PostgreSQL at 10:14 Eastern on December 3, 2026, followed by a successful health check. The preceding diagnostic deployment `b13aa76b-43d4-4652-bbbc-92773ae2f812` also passed the save/review flow; the final deployment resumed that plan.
 
 The baseline recovery fixture fingerprint remains `3c602628b3f99a3ef5a65bc9b5d896c7b3d37855d9423b4d39aa32d1b9145278`; this fingerprint covers the baseline fixture, not all newly created plan/opportunity rows. Contracts and events remain zero. Production app and cron still reference `cc19111e4ebf646522e8b8c5e141c6b30a7a6048`. No production code, customer records, public staging endpoint or outbound credentials were changed.
+
+## Discovery follow-up
+
+The next checkpoint adds scoped sponsor discovery, company identity review and separately reviewed draft suggestions. CRM-off now also suppresses new CRM creation from a reviewed plan. See [sponsor-discovery-staging.md](sponsor-discovery-staging.md) for implementation, synthetic-provider limits and newer acceptance evidence.
