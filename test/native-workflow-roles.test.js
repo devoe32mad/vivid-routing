@@ -1,0 +1,132 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const path=require('node:path'),{Module,createRequire}=require('node:module');
+const {PGlite}=require('@electric-sql/pglite');
+const root=path.resolve(__dirname,'..'),load=createRequire(path.join(root,'package.json'));
+
+test('native workflow keeps organization roles, plan ownership and linked reports scoped',async t=>{
+ const db=new PGlite(),stores=[];
+ const keys=['STAGING_QA_PASSWORD','SESSION_SECRET','RESEND_API_KEY','NODE_ENV'];
+ const previous=Object.fromEntries(keys.map(k=>[k,process.env[k]]));
+ const password='disposable-native-role-check-'.repeat(3);
+ Object.assign(process.env,{STAGING_QA_PASSWORD:password,SESSION_SECRET:password,RESEND_API_KEY:'re_synthetic_disabled',NODE_ENV:'production'});
+ const q=async(sql,params)=>{const text=typeof sql==='string'?sql:sql.text,values=typeof sql==='string'?params:sql.values;const r=values?.length?await db.query(text,values):(await db.exec(text)).at(-1);return {...r,rowCount:r.affectedRows??r.rows?.length??0};};
+ const client={query:q,release(){}},pool={connect:async()=>client};
+ class LocalPool{on(){}connect(){return Promise.resolve(client);}end(){return Promise.resolve();}query(sql,params,callback){if(typeof params==='function'){callback=params;params=undefined;}const r=q(sql,params);if(callback)r.then(v=>callback(null,v),callback);return r;}}
+ const PgStore=load('connect-pg-simple')(load('express-session'));
+ class TrackedStore extends PgStore{constructor(options){super(options);stores.push(this);}}
+ let server;
+ try{
+  const prepared=load('./staging/prepare').prepare(root);await load('./staging/start').bootstrap(pool,prepared);
+  const f=await load('./staging/workflow-fixtures').seed(pool);
+  for(const [name,role]of [['platform-admin','admin'],['org-admin','organization_admin'],['district-admin','district_admin']]){
+   const uid=(await q("INSERT INTO users(name,email,password,role,account_status) SELECT $1,$2,password,$3,'active' FROM users WHERE id=$4 RETURNING id",['Synthetic '+name,name+'@staging.example.invalid',role==='admin'?'admin':'organization_user',f.users['owner-a']])).rows[0].id;
+   f.users[name]=uid;
+   if(role!=='admin')await q('INSERT INTO organization_users(organization_id,user_id,role,is_active) VALUES($1,$2,$3,true)',[f.org,uid,role]);
+  }
+  await q("INSERT INTO organization_users(organization_id,user_id,role,is_active) VALUES($1,$2,'read_only',true)",[f.foreignOrg,f.users['manager-a']]);
+  await q("INSERT INTO location_users(organization_id,space_id,user_id,role,is_active,can_manage_contracts,can_manage_pricing) VALUES($1,$2,$3,'read_only',true,false,false)",[f.foreignOrg,f.foreignLoc,f.users['manager-a']]);
+  const existingInventory=(await q("INSERT INTO organization_opportunities(organization_id,space_id,title,price,status,is_active) VALUES($1,$2,'Existing contracted placement',2500,'Sold',true) RETURNING id",[f.org,f.loc])).rows[0].id;
+  await q("INSERT INTO contracts(organization_id,advertiser_id,location_id,opportunity_id,contract_name,total_contract_value,status,start_date,end_date) VALUES($1,$2,$3,$4,'Existing synthetic contract',2500,'Active','2026-12-01','2027-11-30')",[f.org,f.sponsorIds[0],f.loc,existingInventory]);
+  const filename=path.join(root,'.native-workflow-roles.cjs'),native=new Module(filename,module);native.filename=filename;native.paths=Module._nodeModulePaths(root);
+  native.require=name=>name==='pg'?{Pool:LocalPool}:name==='connect-pg-simple'?()=>TrackedStore:load(name);
+  native._compile(prepared.source,filename);
+  server=await new Promise(resolve=>{const s=native.exports.app.listen(0,'127.0.0.1',()=>resolve(s));});
+  const origin='http://127.0.0.1:'+server.address().port;
+  const request=async(route,cookie,body)=>{const r=await fetch(origin+route,{method:body?'POST':'GET',redirect:'manual',headers:{'x-forwarded-proto':'https',...(cookie?{cookie}:{}),...(body?{'content-type':'application/x-www-form-urlencoded'}:{})},...(body?{body:new URLSearchParams(body)}:{})});await r.clone().arrayBuffer();return r;};
+  const login=async(name,org)=>{const r=await request(org?'/org-login':'/login','',{email:name+'@staging.example.invalid',password,...(org?{organization_id:org}:{})});assert.equal(r.status,302,'native login: '+name);return r.headers.getSetCookie().map(c=>c.split(';')[0]).join('; ');};
+  const cookies={};for(const n of ['platform','platform-admin'])cookies[n]=await login(n);for(const n of ['owner-a','org-admin','district-admin','manager-a','reader-a'])cookies[n]=await login(n,f.org);
+  const secondMembership=await login('manager-a',f.foreignOrg),sponsor=await login('sponsor-a');
+  const base='?organization_id='+f.org,detail='/org-sponsors/'+f.sponsorIds[0]+base;
+  const hidden=html=>Object.fromEntries([...html.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)"/g)].map(m=>[m[1],m[2]]));
+  const financial=async()=>({contracts:(await q('SELECT id,total_contract_value,status FROM contracts ORDER BY id')).rows,events:(await q('SELECT count(*)::int n FROM events')).rows,qr:(await q('SELECT count(*)::int n FROM qr_codes')).rows,responsibility:(await q('SELECT * FROM organization_responsibility ORDER BY organization_id,dataset,root_kind,root_id')).rows});
+  const financialBefore=await financial();
+  assert.equal(financialBefore.contracts[0].total_contract_value,'2500');
+  const reportTables=html=>[...html.matchAll(/<table\b[^>]*>[\s\S]*?<\/table>/g)].map(m=>m[0]);
+  const repTablesBefore=reportTables(await(await request('/org-sales-reps'+base,cookies['owner-a'])).text());
+  assert.ok(repTablesBefore.length);assert.match(repTablesBefore.join(''),/2,500/);
+  await t.test('platform admins can select either organization without a school membership',async()=>{
+   for(const name of ['platform','platform-admin'])for(const org of [f.org,f.foreignOrg])for(const route of ['/org-organization/'+org,'/org-campaign-builder','/org-sponsors','/org-sales-reps','/org-revenue-pipeline']){
+    const r=await request(route+'?organization_id='+org,cookies[name]);assert.equal(r.status,200,name+' '+route);assert.doesNotMatch(await r.text(),/does not have active access|Access denied|Internal Server Error/);
+   }
+  });
+  await t.test('organization administrators are wide; location and read-only users stay scoped',async()=>{
+   for(const name of ['owner-a','org-admin','district-admin']){
+    const r=await request('/org-sponsors/'+f.sponsorIds[1]+base,cookies[name]);assert.equal(r.status,200);assert.match(await r.text(),/Synthetic restricted opportunity/);
+    assert.equal((await request('/org-sponsors?organization_id='+f.foreignOrg,cookies[name])).status,403);
+   }
+   for(const name of ['manager-a','reader-a']){
+    assert.equal((await request(detail,cookies[name])).status,200);
+    assert.equal((await request('/org-sponsors/'+f.sponsorIds[1]+base,cookies[name])).status,404);
+    assert.equal((await request('/org-campaign-builder'+base+'&location_id='+f.hiddenLoc,cookies[name])).status,403);
+   }
+   for(const route of ['/org-campaign-builder','/org-sponsors','/org-sales-reps'])assert.equal((await request(route+base,sponsor)).status,403);
+  });
+  await t.test('one user has separate school roles and cannot change organization through form data',async()=>{
+   let r=await request('/org-sponsors?organization_id='+f.foreignOrg,secondMembership);assert.equal(r.status,200);assert.match(await r.text(),/Synthetic Foreign Sponsor/);
+   assert.equal((await request('/org-sponsors'+base,secondMembership)).status,403);
+   assert.equal((await request('/org-sponsors?organization_id='+f.foreignOrg,cookies['manager-a'])).status,403);
+   const html=await(await request('/org-workflow-settings?organization_id='+f.foreignOrg,secondMembership)).text();
+   assert.doesNotMatch(html,/Save preferences/);
+   const fields=hidden(html);
+   assert.equal((await request('/org-workflow-settings?organization_id='+f.foreignOrg,secondMembership,{...fields,organization_id:f.org,crm_enabled:'false',version:'0'})).status,403);
+  });
+  let plan,valid;
+  await t.test('reviewed plans retain the chosen owner and resume without duplicate CRM work',async()=>{
+   const entry='/org-campaign-builder/new'+base+'&inventory_id='+f.inventory+'&advertiser_id='+f.sponsorIds[0];
+   const html=await(await request(entry,cookies['owner-a'])).text();
+   valid={...hidden(html),owner_user_id:f.users['manager-a'],quoted_price:'1000.00',estimated_total:'1000.00',pricing_unit:'Year',term_length:'12',term_unit:'Months',recipient_email:'role-check@example.invalid',email_subject:'Synthetic reviewed plan',email_body:'Private role check. No message is sent.',due_date:'2026-12-10',action:'review',confirm_review:'yes'};
+   let r=await request('/org-campaign-plans'+base,cookies['owner-a'],valid);assert.equal(r.status,303,await r.text());
+   plan=(await q('SELECT * FROM organization_campaign_plans')).rows[0];assert.equal(plan.owner_user_id,f.users['manager-a']);
+   const op=(await q('SELECT * FROM advertiser_sales_opportunities WHERE id=$1',[plan.sales_opportunity_id])).rows[0];assert.equal(op.account_owner_user_id,f.users['manager-a']);assert.equal(op.estimated_value,'1000.00');
+   assert.equal((await q('SELECT assigned_user_id FROM advertiser_relationship_tasks WHERE id=$1',[plan.task_id])).rows[0].assigned_user_id,f.users['manager-a']);
+   for(const name of ['owner-a','org-admin','district-admin','manager-a','platform','platform-admin']){r=await request(entry,cookies[name]);assert.equal(r.status,303);assert.match(r.headers.get('location'),new RegExp('/org-campaign-plans/'+plan.id+'\\?'));}
+   assert.equal((await q('SELECT count(*)::int n FROM organization_campaign_plans')).rows[0].n,1);
+   const mine=await(await request('/org-sponsors'+base+'&view=mine',cookies['manager-a'])).text();assert.match(mine,/Review outreach delivery and sponsor response/);assert.doesNotMatch(mine,/Synthetic restricted opportunity/);
+   assert.deepEqual(await financial(),financialBefore,'Plan review does not change contracts, QR, events or placement responsibility');
+   assert.deepEqual(reportTables(await(await request('/org-sales-reps'+base,cookies['owner-a'])).text()),repTablesBefore,'Native rep report counts and values stay unchanged');
+  });
+  await t.test('active platform admins can edit plans and manage the native sales team without school membership',async()=>{
+   const route='/org-campaign-plans/'+plan.id+base;
+   for(const name of ['platform','platform-admin']){
+    assert.equal((await q('SELECT count(*)::int n FROM organization_users WHERE user_id=$1',[f.users[name]])).rows[0].n,0);
+    const fields=hidden(await(await request(route,cookies[name])).text());
+    const text='Draft checked by '+name;
+    const r=await request(route,cookies[name],{...valid,...fields,action:'draft',email_body:text});assert.equal(r.status,303,await r.text());
+    const saved=(await q('SELECT * FROM organization_campaign_plans WHERE id=$1',[plan.id])).rows[0];
+    assert.equal(saved.email_body,text);assert.equal(saved.updated_by,f.users[name]);assert.equal(saved.owner_user_id,f.users['manager-a']);
+    assert.equal(saved.sales_opportunity_id,plan.sales_opportunity_id);assert.equal(saved.task_id,plan.task_id);
+    const repFields=hidden(await(await request('/org-sales-reps'+base,cookies[name])).text());
+    assert.equal((await request('/org-sales-reps/reps'+base,cookies[name],{...repFields,name:'Synthetic rep created by '+name})).status,302);
+   }
+   assert.deepEqual(await financial(),financialBefore,'Platform edits preserve contract, QR, event and assignment records');
+  });
+  await t.test('role changes are enforced on an already open plan without losing the saved work',async()=>{
+   const route='/org-campaign-plans/'+plan.id+base;
+   const before=(await q('SELECT * FROM organization_campaign_plans WHERE id=$1',[plan.id])).rows[0];
+   const fields=hidden(await(await request(route,cookies['manager-a'])).text());
+   await q("UPDATE organization_users SET role='read_only' WHERE user_id=$1 AND organization_id=$2",[f.users['manager-a'],f.org]);
+   assert.equal((await request(route,cookies['manager-a'],{...valid,...fields,action:'draft',email_body:'Must not save'})).status,403);
+   const readOnly=await(await request(route,cookies['manager-a'])).text();assert.match(readOnly,/read-only access/);assert.doesNotMatch(readOnly,/>Save reviewed draft</);
+   assert.deepEqual((await q('SELECT * FROM organization_campaign_plans WHERE id=$1',[plan.id])).rows[0],before);
+   await q("UPDATE organization_users SET role='location_manager' WHERE user_id=$1 AND organization_id=$2",[f.users['manager-a'],f.org]);
+   await q('UPDATE location_users SET is_active=false WHERE user_id=$1 AND organization_id=$2',[f.users['manager-a'],f.org]);
+   assert.equal((await request(route,cookies['manager-a'])).status,404,'Rep assignment alone must not grant location access');
+   assert.equal((await request(route,cookies['manager-a'],{...valid,...fields,action:'draft'})).status,404);
+   await q('UPDATE location_users SET is_active=true WHERE user_id=$1 AND organization_id=$2',[f.users['manager-a'],f.org]);
+  });
+  await t.test('inactive platform accounts cannot use cached privileges in linked native reports',async()=>{
+   const repPage=await request('/org-sales-reps'+base,cookies.platform);
+   const fields=hidden(await repPage.text());
+   await q("UPDATE users SET account_status='inactive' WHERE id=$1",[f.users.platform]);
+   for(const route of ['/org-campaign-builder','/org-sponsors','/org-sales-reps','/org-revenue-pipeline'])assert.equal((await request(route+base,cookies.platform)).status,403,route+' must recheck active platform access');
+   assert.equal((await request('/org-sales-reps/reps'+base,cookies.platform,{...fields,name:'Must not be created'})).status,403);
+   await q("UPDATE users SET account_status='active',role='organization_user' WHERE id=$1",[f.users.platform]);
+   for(const route of ['/org-campaign-builder','/org-sponsors','/org-sales-reps','/org-revenue-pipeline'])assert.equal((await request(route+base,cookies.platform)).status,403,route+' must reject a demoted platform session');
+   assert.equal((await request('/org-sales-reps/reps'+base,cookies.platform,{...fields,name:'Must not be created'})).status,403);
+   assert.equal((await q("SELECT count(*)::int n FROM organization_sales_reps WHERE name='Must not be created'")).rows[0].n,0);
+   await q("UPDATE users SET role='super_admin' WHERE id=$1",[f.users.platform]);
+   assert.equal((await request('/org-sales-reps'+base,cookies.platform)).status,200,'Restored active access still works');
+  });
+ }finally{if(server)await new Promise(resolve=>server.close(resolve));for(const store of stores)store.close();await db.close();for(const [k,v]of Object.entries(previous))if(v===undefined)delete process.env[k];else process.env[k]=v;}
+});
