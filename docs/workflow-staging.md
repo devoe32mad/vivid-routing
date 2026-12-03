@@ -17,6 +17,12 @@ Ten local test groups passed: six migration-audit tests, three baseline staging 
 
 The staging launcher additionally performs native login and HTTP route checks against PostgreSQL before becoming healthy. Its synthetic fixtures are idempotent and do not create payments, contracts, scan events or external messages.
 
+Verified deployment: `7870be9d78d2f5f98d78479b7df5d4d7b4a9350b`, Railway deployment `5eb17a28-8df8-4939-b726-e32239501b90`, succeeded December 3, 2026 at 09:44 Eastern. All 22 native login/HTTP checks passed on PostgreSQL, including native Revenue Pipeline and Sales Rep Report, platform-admin Overview, duplicate-name sponsor cards, scoped location/organization denials and read-only controls. The app remains private, with no public endpoint.
+
+The expanded synthetic fixture has 6 users, 2 organizations, 3 locations, 5 advertisers, 1 sales rep and 1 responsibility; contracts and scan events remain zero. Its new baseline fingerprint is `3c602628b3f99a3ef5a65bc9b5d896c7b3d37855d9423b4d39aa32d1b9145278`. This intentionally differs from the prior restore-check fixture because this phase adds synthetic workflow records. No new restore exercise was performed in this phase.
+
+Production app and cron deployment IDs were rechecked after the staging deploy and still reference main commit `cc19111e4ebf646522e8b8c5e141c6b30a7a6048`. Successful workflow writes were tested in the local integration test; the deployed startup checks verify native reads/logins and rejected writes. Visual browser acceptance, full production-equivalent data tests and successful-write acceptance on staging remain future gates.
+
 ## Remaining work
 
 Campaign Builder has not yet been migrated; the Overview currently links the existing native campaign briefs. The new detail page edits existing opportunities and tasks; opportunity creation and the complete onboarding journey remain subsequent work. Native legacy routes are not comprehensively replaced or re-audited by this phase.
