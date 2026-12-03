@@ -22,6 +22,8 @@ Sandbox reference: `devoe32mad/vivid-ai-integration-staging`, branch `feature/lo
 
 CRM remains optional in the user interface. Inventory, sponsor approval and onboarding must work when CRM is off. Optional outreach maintains CRM records when enabled. Pausing automation must not delete records or stop manual work. Preserve the existing advertiser portal and native My Setup flow.
 
+December 3 scope update: Mike parked artwork-upload and placement-proof changes. Defer that design/integration; continue Campaign Builder, Sponsors & Pipeline, native login and responsibility validation. Do not treat the deferred upload module as implemented or change the original advertiser setup to accommodate it. Current role verification is in `workflow-role-acceptance.md`.
+
 ## Implementation order and exit criteria
 
 1. **Baseline and production-compatible staging.** Inventory the actual PostgreSQL schema, existing users/memberships, ownership links, counts and financial totals read-only. Prepare a separate PostgreSQL staging environment using the native authentication/session stack and synthetic or approved sanitized data. Verify a recoverable backup before production data work. Exit: documented baseline, tested restore and a staging instance of the current platform.
