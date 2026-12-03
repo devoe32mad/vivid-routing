@@ -8,7 +8,7 @@ function money(value){const n=typeof value==='bigint'?value:cents(value),a=n<0n?
 const sum=rows=>rows.reduce((n,r)=>n+cents(r.estimated_value),0n);
 async function load(q,s){
  const args=[s.organizationId,s.locationIds,s.hasOrganizationWideAccess&&!s.selectedLocationId,s.allowedLocationIds];
- const opportunities=(await q(`SELECT o.id,o.advertiser_id,o.opportunity_name,o.sales_stage,o.estimated_value,o.expected_close_date,o.outcome,o.account_owner_user_id,o.updated_at::text AS version,a.name AS sponsor_name,COALESCE(o.account_owner_user_id,a.account_owner_user_id) AS owner_id,u.name AS owner_name
+ const opportunities=(await q(`SELECT o.id,o.advertiser_id,o.opportunity_name,o.organization_opportunity_id,o.sales_stage,o.estimated_value,o.expected_close_date,o.outcome,o.account_owner_user_id,o.updated_at::text AS version,a.name AS sponsor_name,COALESCE(o.account_owner_user_id,a.account_owner_user_id) AS owner_id,u.name AS owner_name
  FROM advertiser_sales_opportunities o JOIN advertisers a ON a.id=o.advertiser_id AND a.organization_id=o.organization_id
  LEFT JOIN users u ON u.id=COALESCE(o.account_owner_user_id,a.account_owner_user_id)
  WHERE o.organization_id=$1 AND COALESCE(a.is_active,true) AND

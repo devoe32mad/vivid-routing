@@ -48,6 +48,7 @@ async function bootstrap(pool, prepared) {
     }
     await require('./schema-gaps').apply(client);
     await require('../workflow/schema').apply(client);
+    await require('../workflow/campaign-schema').apply(client);
     await client.query('COMMIT');
   } catch (e) { await client.query('ROLLBACK'); throw e; }
   finally { client.release(); }

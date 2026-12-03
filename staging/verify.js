@@ -57,6 +57,7 @@ async function verify(origin,password,fixture) {
     const rep=await get('/org-sales-reps'+base,owner);assert.equal(rep.status,200);assert.match(await rep.text(),/Sales Rep Report/);evidence.push('workflow-native-sales-rep-report');
     const revenue=await get('/org-revenue-pipeline'+base,owner);assert.equal(revenue.status,200);assert.match(await revenue.text(),/Revenue Pipeline/);evidence.push('workflow-native-revenue-pipeline');
     const adminOverview=await get('/org-organization/'+fixture.org+'?organization_id='+fixture.org,admin);assert.equal(adminOverview.status,200);assert.match(await adminOverview.text(),/Sponsors &amp; Pipeline/);evidence.push('workflow-platform-admin-overview');
+    evidence.push(...await require('./verify-campaign').verifyCampaign({origin,fixture,get,owner,reader,mgr}));
   }
   return evidence;
 }
