@@ -36,3 +36,9 @@ Read-only configuration checks found a Resend key configured on the live app, no
 ## Remaining release gates
 
 Real native provider responses and AI output quality; a separately bounded Mike-only delivery environment and actual inbox/link test; completion of QR/campaign/artwork/proof onboarding; visual acceptance; complete role/write matrix; genuine-data mapping and financial reconciliation; isolated restoration of the production backup. The local captured-email test does not prove inbox delivery or a publicly reachable invitation URL. Production remains unchanged.
+
+## Deployed checkpoint
+
+Private Railway deployment `b6af3c90-ca4d-4939-9204-ac607466b2f7`, pinned to code `0ecd391f9ebb4ab4226048105710144fcfaf6b42`, reached SUCCESS on December 3, 2026 at 10:56:55 Eastern. Runtime evidence recorded all 43 native acceptance checks at 10:56:48 Eastern; the health check passed at 10:56:52. This includes the new approval form/session/read-only checks. The captured-email/password/portal journey was tested locally, not sent through the deployed mail provider.
+
+The persistent staging recovery hash remains `cf9095e54cd46b5c927db7ecc2fa086221e0581419bc3f911617e3cb360a327c`, with six users, six advertisers, two organizations, three locations, one rep/responsibility, zero contracts and zero measured events. No public domain, provider credentials or data imports were added. The live app and cron were rechecked and remain on `cc19111e4ebf646522e8b8c5e141c6b30a7a6048`. PR 198 remains a draft.
