@@ -25,6 +25,6 @@ Production app and cron deployment IDs were rechecked after the staging deploy a
 
 ## Remaining work
 
-Campaign Builder has not yet been migrated; the Overview currently links the existing native campaign briefs. The new detail page edits existing opportunities and tasks; opportunity creation and the complete onboarding journey remain subsequent work. Native legacy routes are not comprehensively replaced or re-audited by this phase.
+The next Campaign Builder checkpoint adds a guided inventory/sponsor/outreach draft flow and explicit native CRM linking, with successful-save acceptance. See campaign-builder-staging.md for current validation and deployment evidence. Discovery, AI generation, delivery and the complete advertiser onboarding journey remain subsequent work. Native legacy routes are not comprehensively replaced or re-audited by these phases.
 
 Production release still requires schema/data reconciliation, isolated restore testing of the production backup, the complete role/write matrix, financial reconciliation and invitation/self-setup acceptance. The prior synthetic restore test is not a production-backup restore test. Performance Insights follows migration; see performance-insights-next.md.
