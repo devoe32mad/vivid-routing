@@ -27,13 +27,13 @@ The two mail variables are references to the previous private review's existing 
 
 Local mail responses are captured. These tests do not establish inbox delivery.
 
-## Deployment boundary
+## Deployment boundary (initial hold)
 
 Automatic approval review rejected creating a Railway web domain for the acceptance backend because it would make an endpoint internet-reachable beyond the requested private staging boundary. No domain was created and no alternative route was used to bypass that decision. The owner-private Site proxy is prepared separately, but cannot be connected until that boundary is approved. The proposed backend requires its gateway secret on every application request; only a minimal health check is unauthenticated. The Site separately enforces owner-only access.
 
 Until approval, keep `INVITATION_TEST_MODE=disabled`, do not send an invitation, do not publish a nonfunctional gateway, and do not change the existing live or review routes. The user must explicitly approve the guarded internet-reachable backend before requesting its domain again. Once connected, confirm the private URL is functional before initiating the Mike-only mail test. Actual inbox arrival, manual password creation, native placement/QR setup, and browser acceptance remain outstanding.
 
-## Prepared checkpoint
+## Prepared checkpoint (before approval)
 
 All 11 targeted native/mail/baseline test groups and five private gateway tests passed. Native code is committed at `4fc6104ae5745e5bfb8820843b14b62a0d5aa566` on draft PR 198. No deployment was applied for this acceptance environment.
 
@@ -47,3 +47,15 @@ All 11 targeted native/mail/baseline test groups and five private gateway tests 
 - App mode is `disabled`; mail key/sender reference `private-vivid-portal.SJN_DIGEST_RESEND_KEY` and `private-vivid-portal.SJN_DIGEST_FROM`. Production credentials were not copied. No provider request was made.
 
 After explicit approval of the network boundary: apply the reviewed isolated app/database patch, verify readiness and unauthenticated denial, create the protected backend domain, configure the new private gateway, publish it privately, and validate the URL. Only then set `INVITATION_TEST_MODE=manual` and initiate the existing approved Mike-only send through the review POST. Do not reset the database or ledger to retry an uncertain send.
+
+## Approved web connection
+
+Mike explicitly approved the protected internet-reachable test address on December 3, 2026 after the boundary and its access protections were explained. The initial automatic-review hold above is resolved for this scoped test; it is not permission to expose production or make the Site public.
+
+The isolated app/database patch was applied. Postgres deployment `df89fc65-3633-4bbd-be23-5c746d68ffc2` succeeded. App deployment `70fc59ee-0411-4a8b-a4e8-a38a2f5e6ebc` succeeded with sends disabled. The app's guarded backend domain is `https://native-invitation-test-private-review.up.railway.app` (domain ID `194f2dfc-63fd-4089-a9de-b8cbd6ff0a32`). Direct HTTP checks confirmed health 200, anonymous My Setup and review page 401, authenticated private review 200, and legacy test-email 403. No email was sent by these checks.
+
+The subsequent deliberate-send configuration deployed successfully as `e16a9637-616e-4b6b-a342-7ecb150f98cd` at 11:37:32 Eastern. Deployment metadata reports revision `71ca449d347e3d96fd954953673b6e94fe36cb68` (documentation successor of the tested code revision); its native code is unchanged. Mode is now `manual`, meaning only the approved review-form POST can send. Opening the page and restarting remain inert. The HTTP checks were repeated successfully, including the send-button markup, without submitting the form.
+
+The owner-private Site has exactly its owner in its access policy, zero external visitors and runtime environment revision 2 with the backend URL and matching access secret. Its existing prepared gateway archive is ready for private publication from `95bde0e5d16c7022086c7c769d4130293abbc014`. Publication and actual browser/inbox/password acceptance are separate from backend readiness and must be recorded when observed. No mail provider request or delivery is claimed at this checkpoint.
+
+The existing private review still runs deployment `c9ca609b-2553-4cfc-86f7-b3dfc64bfef3`; the live production app still runs `a6a8fdb3-a0aa-4502-aca1-5b2dd6e86662` from November 3. PR 198 remains draft and unmerged.
