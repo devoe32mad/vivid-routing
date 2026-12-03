@@ -39,3 +39,9 @@ Local suite covers native authorization, native-session persistence, saved plans
 Nine native HTTP checks extend the prior 31 to 40. First startup deliberately adds one fictional advertiser, one plan and one reviewed native CRM opportunity/follow-up. The recovery aggregate will therefore have six advertisers rather than five and a new fixture hash. It still excludes new workflow tables from its hash; the native acceptance checks separately verify those records.
 
 Remaining: live-provider enablement and real response validation; verified contacts/local branches; sample-to-live data separation review; AI quality evaluation; customer email invitation and self-setup into the native advertiser portal; visual acceptance; full role/write matrix; production data mapping/reconciliation; isolated restore of the production backup. This checkpoint does not clear production release gates or complete the migration.
+
+## Verified deployment
+
+All 17 local test groups passed. Railway deployment `ec19d92b-c4fb-49b8-b025-c46c6ee368be`, pinned to `abf81297c158ee7c6401944b2ca69da135cc63bb`, passed all 40 native acceptance checks against PostgreSQL at 10:33 Eastern on December 3, 2026. The health check succeeded at 10:33:32 Eastern. The sample company, plan, suggestion application and reviewed native CRM link were exercised by the deployed server.
+
+The recovery aggregate has six advertisers, six users, two organizations, three locations, one sales rep, one responsibility assignment, zero contracts and zero events. Its new fixture hash is `cf9095e54cd46b5c927db7ecc2fa086221e0581419bc3f911617e3cb360a327c`; the increase from five advertisers is the intentional fictional discovery acceptance record, not imported customer data. No public staging endpoint or outbound provider credentials were added. Production app and cron were rechecked and remain on `cc19111e4ebf646522e8b8c5e141c6b30a7a6048`.
