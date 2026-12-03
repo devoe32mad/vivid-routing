@@ -1,7 +1,10 @@
 'use strict';
 const assert=require('node:assert/strict');
 // Native HTTP acceptance; only synthetic records in the guarded staging launcher.
-async function verifyCampaign({origin,fixture:f,get,owner,reader,mgr}){
+async function verifyCampaign({origin,fixture:f,get:request,owner,reader,mgr}){
+ let lastRoute;
+ const get=async(path,cookie)=>{lastRoute=path;return request(path,cookie);};
+ try{
  const evidence=[],base='?organization_id='+f.org,entry='/org-campaign-builder/new'+base+'&inventory_id='+f.inventory+'&advertiser_id='+f.sponsorIds[0];
  const hidden=html=>Object.fromEntries([...html.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)"/g)].map(m=>[m[1],m[2]]));
  const post=(path,body,cookie)=>fetch(origin+path,{method:'POST',redirect:'manual',headers:{cookie,'x-forwarded-proto':'https','content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams(body)});
@@ -19,5 +22,6 @@ async function verifyCampaign({origin,fixture:f,get,owner,reader,mgr}){
  assert.equal((await get('/org-campaign-builder/new'+base+'&inventory_id='+f.inventory+'&advertiser_id='+f.sponsorIds[1],mgr)).status,404);evidence.push('campaign-foreign-location-denied');
  const sponsorLink=/href="([^\"]+)">Open linked CRM opportunity/.exec(html)[1].replaceAll('&amp;','&');assert.match(await(await get(sponsorLink,owner)).text(),/Synthetic placement/);evidence.push('campaign-crm-drilldown');
  return evidence;
+ }catch(e){e.message='Campaign acceptance at '+String(lastRoute).split('?')[0]+': '+e.message;throw e;}
 }
 module.exports={verifyCampaign};
