@@ -20,6 +20,8 @@ The initial target is the database endpoint identified for the separate Vivid Po
 
 This audit is not a database backup and does not certify migration readiness. Before any production write, obtain a verified backup, rehearse restoration in isolation, and complete organization/user/asset mapping. A preflight report with skipped checks or existing inconsistencies must be reviewed explicitly.
 
+December 3 scope clarification: the user chose a feature-only migration. No sandbox business, school, prospect or simulated history will be imported; existing native production IDs and relationships are preserved in place. The new local preservation rehearsal is documented in `feature-only-migration.md`. The standalone ownership audit now treats active platform admins as authorized without school membership; the earlier captured production audit has not been rerun with that reporting correction.
+
 ## Completed checkpoint, December 2, 2026
 
 - The live app and daily job remain in `exciting-grace`, on their original November 3 deployments. After the temporary service was deleted, the environment contained only those two original services and no staged changes.

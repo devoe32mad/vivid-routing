@@ -1,8 +1,10 @@
 # Sandbox workflow migration into Vivid
 
-December 2, 2026
+Updated December 3, 2026
 
-Status: the authorized read-only live database audit and manual backup are complete. The native staging application now runs with synthetic records, and a staging-only backup restore passed all 12 native checks with matching fixture hashes. Temporary audit/recovery jobs have been removed. No live application changes, data imports or permission changes have been made by this branch. Production-backup restore validation and feature integration remain outstanding; see `migration-preflight.md` and `staging-baseline.md`.
+Status: Overview, Sponsors & Pipeline, scoped Campaign Builder and native advertiser handoff are integrated in private synthetic staging. The current staging application is pinned to `10070af82f819de9173fba74d27c4819897cc2d9`; role verification is in `workflow-role-acceptance.md`. The authorized read-only live database audit and manual backup are complete, and the earlier synthetic backup restore passed. No production application changes, business-data imports or live permission changes have been made. The production backup still needs an isolated restore test.
+
+**Feature-only migration decision (December 3):** Mike confirmed that simulated businesses and schools do not carry forward. Do not import sandbox accounts, prospects, inventory, stages, contracts, payments, activity, passwords, sessions, or illustrative results, including public-research prospects mixed into the simulation. Preserve existing production records in place. Complete the migration, then perform the business acceptance journey with a newly created enterprise customer. This supersedes the earlier sandbox business-data import/manifest plan. No deletion of existing production customer or demonstration records is included in this checkpoint.
 
 Production baseline: `devoe32mad/vivid-routing` main `cc19111e4ebf646522e8b8c5e141c6b30a7a6048`, verified against GitHub on December 2. Integration branch: `integration/sandbox-workflow-20261202`.
 
@@ -22,7 +24,7 @@ Sandbox reference: `devoe32mad/vivid-ai-integration-staging`, branch `feature/lo
 
 CRM remains optional in the user interface. Inventory, sponsor approval and onboarding must work when CRM is off. Optional outreach maintains CRM records when enabled. Pausing automation must not delete records or stop manual work. Preserve the existing advertiser portal and native My Setup flow.
 
-December 3 scope update: Mike parked artwork-upload and placement-proof changes. Defer that design/integration; continue Campaign Builder, Sponsors & Pipeline, native login and responsibility validation. Do not treat the deferred upload module as implemented or change the original advertiser setup to accommodate it. Current role verification is in `workflow-role-acceptance.md`.
+December 3 scope update: Mike parked artwork-upload and placement-proof changes. Defer that design/integration; continue Campaign Builder, Sponsors & Pipeline, native login and responsibility validation. Do not treat the deferred upload module as implemented or change the original advertiser setup to accommodate it. Internal regression/recovery checks continue before release; the user's final business acceptance test will use a new enterprise customer after the full migration.
 
 ## Implementation order and exit criteria
 
@@ -30,8 +32,8 @@ December 3 scope update: Mike parked artwork-upload and placement-proof changes.
 2. **Shared integration layer.** Add explicit, versioned schema migrations and organization feature settings. Replace sandbox organization/location constants with authenticated scope. Use native PostgreSQL transactions and existing users, assets and records. Exit: migrations can be rehearsed and rerun safely; unauthorized reads and writes are denied.
 3. **Overview and Sponsors & Pipeline.** Port cards, next actions and sponsor work against native records. Add the existing Sales Rep Report and retain Revenue Pipeline access. Exit: clickable cards open the exact record, personal/team views obey permissions, counts and values reconcile with native reports.
 4. **Campaign Builder.** Port the guided workflow and saved plans into the same records. Prefill inventory, price, term and ownership; distinguish an explicit zero from missing pricing. Preserve existing public campaign-brief submissions. Exit: draft/review/save/resume work without duplicate CRM records or unexpected changes to live campaigns and QR destinations. Automatic sending is a separate enabled capability, not a migration side effect.
-5. **Business-data migration rehearsal.** Generate a dry-run manifest of eligible sandbox records with source IDs, proposed target IDs, owning organization/location/user, dependencies and excluded records. Validate genuine versus simulated data before applying the import. Exit: no ambiguous name/email merges, every imported relationship resolves, repeated execution does not duplicate records, existing financial totals have no unexplained changes.
-6. **End-to-end acceptance and limited release.** Test inventory → sponsor workflow → approval → invitation → advertiser self-setup → native portal → artwork/proof. Verify existing QR routing, campaigns and reports, then enable the completed workflow for SJN first. Exit: role/data checks pass, invitation delivery and public self-setup work, rollback is rehearsed and the production release is explicitly recorded. Expand organization by organization. Performance Insights follows.
+5. **Existing-data preservation rehearsal.** Add only the reviewed feature schema. Keep all seven new workflow tables empty at migration time. Capture protected native records and financial groups before and after; verify reruns and failure rollback. No sandbox database, name-based merge, business-record import or simulated-history cleanup runs against production. Exit: zero unexplained changes to existing customer IDs, owners, memberships, financial values, QR destinations, campaigns and event history. See `feature-only-migration.md`.
+6. **Release and new-enterprise acceptance.** Finish internal role/data checks, isolated restore testing and release preparation. Record the production release explicitly, then create a new enterprise customer and test inventory → sponsor workflow → approval → real invitation → advertiser self-setup → native portal → campaign/QR/reporting. Confirm optional CRM and staff responsibilities with that customer. Artwork/proof redesign remains deferred. Performance Insights follows.
 
 ## Access and responsibility checks
 
@@ -39,7 +41,7 @@ Use existing authentication and persisted membership, not a new sandbox account 
 
 | Persona or case | Required check |
 | --- | --- |
-| Platform admin / super admin | Main login and organization selection work with existing administrative authority, including users with multiple memberships. |
+| Platform admin / super admin | Active platform admins can access every organization/location and perform authorized platform work without individual school memberships. Disabled/demoted sessions cannot keep cached authority. |
 | Organization owner / admin / district admin | Authorized organization-wide views and assignments work without exposing another organization. |
 | Location manager | Reads and writes stay within assigned locations and permitted actions. |
 | Assigned staff / sales rep | Personal work uses the linked user and current assignments; reassignment preserves history and follows existing permissions. A named rep without a user account does not gain a login. |
@@ -52,11 +54,11 @@ Test at least two organizations and two differently scoped staff users. Cover bo
 ## Data rules
 
 - Production remains the source of truth for existing accounts, inventory, opportunities, requests, contracts, revenue, assets and event history.
-- Preserve target IDs and printed QR URLs. Use explicit organization-scoped source-to-target mappings for newly imported records; never merge solely by display name or reassign accounts by matching email.
+- Preserve existing IDs and printed QR URLs in place. No sandbox source-to-target business import or name/email merge is part of this migration.
 - Preserve owner links, next actions, due dates, notes and audit history. Report missing/inactive owners for review rather than granting them permissions or silently assigning everyone to an admin.
-- Exclude sample accounts/passwords, test contracts and simulated payments, illustrative results, rehearsal events/schedules, acceptance jobs and test-account shortcuts. Public-research prospects may be eligible, but their simulated journey progress is not automatically eligible.
+- Exclude every sandbox business record, sample account/password, test contract/payment, illustrative result, rehearsal event/schedule, acceptance job and test-account shortcut. Sandbox public-research prospects also stay out; new customer work starts in the native platform.
 - Keep forecast opportunity value, contract value and money actually received distinct. Migration must not mark an invoice paid or a sponsorship active without the required evidence.
-- Use an import ledger and transactional batches. Reconcile counts, money and relationship mappings before and after. Roll back imported batches by recorded mappings; do not blindly restore over new customer activity.
+- Use versioned transactional schema changes, with no business-row writes in the migration. Reconcile record fingerprints, counts and exact money before and after on an isolated copy. Live activity between checkpoints requires investigation, not automatic data repair or restoration over new customer activity.
 
 ## Source map and known gaps
 
@@ -73,4 +75,4 @@ The sandbox host always creates an isolated PGlite database and seeds fixtures; 
 
 Sandbox campaign schedule demonstrations and `vivid_connected_test_*` tables are not native live campaign scheduling or measured analytics. If exposed in the migrated builder, scheduling must use native campaigns/assignments/schedules and existing plan permissions; test scans must never be imported as customer results.
 
-Current verification covers source inspection, previously documented isolated journey checks, a live read-only schema/aggregate audit, a completed production volume backup, and the native synthetic staging application with a successful staging backup restore. Twelve HTTP/login/access checks passed again after restoration, and fixture hashes/counts matched. This does not cover every persona or submitted-change permission. Full production schema reconciliation, isolated production-backup restore validation, genuine-record classification, feature integration, business-data migration rehearsal, full permissions testing and production rollout remain outstanding. No migration date or production-readiness claim is implied by this document.
+Current verification includes the live read-only audit/manual backup, the earlier synthetic restore, native setup/QR acceptance, targeted role/write tests and a feature-only schema preservation rehearsal. That local rehearsal uses native schema and disposable fixtures; it does not substitute for restoring the production backup or checking the complete live schema. Remaining release work includes an isolated production-data rehearsal, production-compatible startup without staging/test seeders, remaining legacy permission checks, integration/provider configuration and a controlled production rollout. No migration date or production-readiness claim is implied.

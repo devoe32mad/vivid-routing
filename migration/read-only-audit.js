@@ -95,17 +95,17 @@ async function collectAudit(pool) {
     }
     const ownerChecks = {};
     for (const [table, owner] of [['advertisers','account_owner_user_id'], ['advertiser_sales_opportunities','account_owner_user_id'], ['advertiser_relationship_tasks','assigned_user_id']]) {
-      if (!has(table, ['organization_id', owner]) || !has('users',['id','account_status']) || !has('organization_users',['organization_id','user_id','is_active'])) {
+      if (!has(table, ['organization_id', owner]) || !has('users',['id','account_status','role']) || !has('organization_users',['organization_id','user_id','is_active'])) {
         skipped.push('owner:' + table); continue;
       }
       ownerChecks[table] = (await q(`SELECT x.organization_id,
         count(*) FILTER(WHERE x.${owner} IS NULL)::text AS unassigned,
         count(*) FILTER(WHERE x.${owner} IS NOT NULL AND u.id IS NULL)::text AS missing_user,
         count(*) FILTER(WHERE x.${owner} IS NOT NULL AND u.id IS NOT NULL AND
-          (coalesce(u.account_status,'active')<>'active' OR NOT EXISTS (
+          (coalesce(u.account_status,'active')<>'active' OR (coalesce(u.role,'') NOT IN ('admin','super_admin') AND NOT EXISTS (
             SELECT 1 FROM public.organization_users m WHERE m.user_id=x.${owner}
               AND m.organization_id=x.organization_id AND coalesce(m.is_active,true)
-          )))::text AS needs_membership_review
+          ))))::text AS needs_membership_review
         FROM public.${table} x LEFT JOIN public.users u ON u.id=x.${owner}
         GROUP BY x.organization_id ORDER BY x.organization_id`)).rows;
     }

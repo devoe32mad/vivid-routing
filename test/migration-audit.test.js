@@ -12,7 +12,7 @@ test('audit reads one PostgreSQL snapshot, preserves exact amounts and reports s
   let released = false;
   try {
     await db.exec(`
-      CREATE TABLE users(id int, account_status text, email text, password text);
+      CREATE TABLE users(id int, account_status text, email text, password text, role text DEFAULT 'organization_user');
       CREATE TABLE organizations(id int);
       CREATE TABLE organization_users(organization_id int,user_id int,role text,is_active boolean);
       CREATE TABLE advertisers(id int,organization_id int,account_owner_user_id int,name text);
@@ -24,7 +24,7 @@ test('audit reads one PostgreSQL snapshot, preserves exact amounts and reports s
       CREATE TABLE qr_campaigns(qr_id int,campaign_id int);
       CREATE TABLE campaign_schedules(qr_id int,campaign_id int);
       INSERT INTO organizations VALUES(1),(2);
-      INSERT INTO users VALUES(7,'active','private@example.invalid','DO-NOT-EXPORT'),(8,'inactive','old@example.invalid','PRIVATE-HASH');
+      INSERT INTO users(id,account_status,email,password) VALUES(7,'active','private@example.invalid','DO-NOT-EXPORT'),(8,'inactive','old@example.invalid','PRIVATE-HASH');
       INSERT INTO organization_users VALUES(1,7,'owner',true),(1,8,'location_manager',false);
       INSERT INTO advertisers VALUES(1,1,7,'PRIVATE BUSINESS'),(2,2,7,'FOREIGN BUSINESS'),(3,1,8,'INACTIVE OWNER'),(4,1,null,'UNASSIGNED');
       INSERT INTO advertiser_sales_opportunities VALUES(1,1,1,7,'Proposal','Open',9007199254740993.01),(2,1,2,99,'Prospect','Open',0.02);
@@ -56,6 +56,20 @@ test('audit reads one PostgreSQL snapshot, preserves exact amounts and reports s
     assert.equal(released, true);
     assert.equal((await db.query("SELECT current_setting('transaction_read_only') AS value")).rows[0].value, 'off');
   } finally { await db.close(); }
+});
+
+test('ownership audit recognizes active platform admins without granting membership or ignoring disabled accounts',async()=>{
+  const db=new PGlite();
+  try{
+    await db.exec(`CREATE TABLE users(id int,role text,account_status text);
+      CREATE TABLE organization_users(organization_id int,user_id int,is_active boolean);
+      CREATE TABLE advertisers(id int,organization_id int,account_owner_user_id int);
+      INSERT INTO users VALUES(1,'admin','active'),(2,'super_admin','active'),(3,'super_admin','inactive'),(4,'organization_user','active');
+      INSERT INTO advertisers VALUES(1,10,1),(2,10,2),(3,10,3),(4,10,4);`);
+    const result=await collectAudit({connect:async()=>({query:(s,p)=>db.query(s,p),release(){}})});
+    assert.equal(result.ownerChecks.advertisers[0].needs_membership_review,'2');
+    assert.equal((await db.query('SELECT count(*)::text n FROM organization_users')).rows[0].n,'0');
+  }finally{await db.close();}
 });
 
 test('database rejects an attempted write during the audit and the connection is rolled back and released', async () => {
