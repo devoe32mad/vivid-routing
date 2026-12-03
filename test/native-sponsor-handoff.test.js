@@ -64,6 +64,32 @@ test('native sponsor approval email, password setup and original portal preserve
   assert.equal((await query('SELECT count(*)::int n FROM qr_codes')).rows[0].n,0,'Opening setup cannot create a QR');
   assert.equal((await query('SELECT count(*)::int n FROM campaigns')).rows[0].n,0,'Opening setup cannot create a campaign');
   assert.equal((await query('SELECT count(*)::int n FROM events')).rows[0].n,0);
+  // Continue the native setup: approved placement -> QR -> initial campaign.
+  const qrPath=`/admin/new-qr?space_id=${f.loc}&marketplace_request_id=${f.request}`;
+  r=await request(qrPath,sponsor);assert.equal(r.status,200);const qrForm=await r.text();
+  assert.match(qrForm,/Synthetic placement/);assert.match(qrForm,/Synthetic Campus A/);
+  assert.match(qrForm,/name="live_date"\s+value="2026-12-01"/);
+  assert.match(qrForm,/name="end_date"\s+value="2027-11-30"/);
+  const qrBody={marketplace_request_id:f.request,space_id:f.loc,name:'Synthetic placement QR',description:'Native setup verification',annual_cost:'1000',live_date:'2026-12-01',end_date:'2027-11-30',annual_impressions:'0'};
+  assert.equal((await request('/admin/new-qr',other,qrBody)).status,403,'Another advertiser cannot create a QR for this request');
+  r=await request('/admin/new-qr',sponsor,qrBody);assert.equal(r.status,200);const qrSuccess=await r.text();assert.match(qrSuccess,/QR Code Created Successfully/);
+  const qrSaved=(await query('SELECT * FROM organization_advertising_requests WHERE id=$1',[f.request])).rows[0];
+  const qr=(await query('SELECT * FROM qr_codes WHERE id=$1',[qrSaved.created_qr_id])).rows[0];assert.ok(qr);assert.equal(qr.space_id,f.loc);assert.equal(qrSaved.created_advertiser_id,f.sponsorIds[1]);assert.equal(qrSaved.created_contract_id,contract.id);
+  const campaignPath=`/admin/new-campaign?marketplace_request_id=${f.request}&qr_id=${qr.id}`;
+  assert.ok(qrSuccess.includes(campaignPath),'Continue link carries the saved request and QR IDs');
+  r=await request(campaignPath,sponsor);assert.equal(r.status,200);const campaignForm=await r.text();
+  assert.match(campaignForm,/Synthetic Duplicate Sponsor/);assert.match(campaignForm,/https:\/\/example.invalid/);
+  const campaignBody={marketplace_request_id:f.request,qr_id:qr.id,name:'Native sponsor journey campaign',advertiser:'Synthetic Duplicate Sponsor',campaign_url:'https://example.invalid/sponsor-offer',start_date:'2026-12-01',end_date:'2027-11-30',is_test:'on'};
+  r=await request('/admin/new-campaign',sponsor,campaignBody);assert.equal(r.status,200);assert.match(await r.text(),/Sponsorship Setup Complete/);
+  const completed=(await query('SELECT * FROM organization_advertising_requests WHERE id=$1',[f.request])).rows[0];
+  const campaign=(await query('SELECT * FROM campaigns WHERE id=$1',[completed.created_campaign_id])).rows[0];
+  assert.equal(campaign.user_id,approved.created_vivid_user_id);assert.equal(campaign.organization_id,f.org);assert.equal(campaign.organization_request_id,f.request);assert.equal(campaign.campaign_url,campaignBody.campaign_url);
+  const assignment=(await query('SELECT * FROM qr_campaigns WHERE qr_id=$1 AND campaign_id=$2',[qr.id,campaign.id])).rows[0];assert.ok(assignment);assert.equal(assignment.is_active,true);
+  assert.equal(completed.setup_status,'Complete');
+  const activeContract=(await query('SELECT * FROM contracts WHERE id=$1',[contract.id])).rows[0];assert.equal(activeContract.qr_id,qr.id);assert.equal(activeContract.advertiser_id,f.sponsorIds[1]);assert.equal(activeContract.status,'Active');
+  r=await request('/my-setup',sponsor);assert.equal(r.status,200);const savedSetup=await r.text();assert.match(savedSetup,/Synthetic placement QR/);assert.match(savedSetup,/Native sponsor journey campaign/);
+  r=await request('/my-setup',other);assert.equal(r.status,200);assert.doesNotMatch(await r.text(),/Native sponsor journey campaign|Synthetic placement QR/);
+  assert.equal((await query('SELECT count(*)::int n FROM events')).rows[0].n,0,'Setup does not manufacture scans or conversions');
   // A separate same-name request without a selected sponsor creates its own record.
   const second=(await query("INSERT INTO organization_advertising_requests(organization_id,location_id,business_name,contact_name,email,phone,destination_url,opportunity_name,price) VALUES($1,$2,'Synthetic Duplicate Sponsor','Existing sponsor','sponsor-a@staging.example.invalid','Test only','https://example.invalid','Second placement',250) RETURNING id",[f.org,f.loc])).rows[0].id;
   r=await request('/org-advertising-request/'+second+'/approve',owner,terms);assert.equal(r.status,302,await r.text());assert.equal(mail.length,2);

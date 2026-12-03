@@ -2,6 +2,8 @@
 
 December 3, 2026. Separate synthetic acceptance environment; production and the existing private review remain unchanged.
 
+Current acceptance: Mike confirmed that the published advertiser self-setup flow works and reaches the native QR setup choice with the synthetic placement and campus already attached. The local native HTTP test now also covers QR creation and initial campaign completion. Real QR scanning, reporting, artwork/proof and the remaining release gates are not marked complete by that confirmation.
+
 ## Purpose and implementation
 
 The existing approval, contract, password-setup, session and advertiser My Setup routes remain native. A dedicated launcher composes the same staging adapters and uses a new Postgres database in the existing private-review Railway project. It initializes synthetic fixtures only and refuses an unmarked existing database. It cannot connect to the live database or the original synthetic-staging project's database.
@@ -59,3 +61,18 @@ The subsequent deliberate-send configuration deployed successfully as `e16a9637-
 The owner-private Site has exactly its owner in its access policy, zero external visitors and runtime environment revision 2 with the backend URL and matching access secret. Its existing prepared gateway archive is ready for private publication from `95bde0e5d16c7022086c7c769d4130293abbc014`. Publication and actual browser/inbox/password acceptance are separate from backend readiness and must be recorded when observed. No mail provider request or delivery is claimed at this checkpoint.
 
 The existing private review still runs deployment `c9ca609b-2553-4cfc-86f7-b3dfc64bfef3`; the live production app still runs `a6a8fdb3-a0aa-4502-aca1-5b2dd6e86662` from November 3. PR 198 remains draft and unmerged.
+
+## Browser acceptance and next-step verification
+
+The private gateway was submitted for publication from source `95bde0e5d16c7022086c7c769d4130293abbc014`, with version `appgver_d25b20a823d88191934c0fecd1b6de3d` and deployment `appgdep_29d830c318e081919d5d89e9d56ca41c`. Mike subsequently opened the published flow, shared the native **Choose Your QR Setup** screen for Synthetic placement / Synthetic Campus A, and confirmed **“flow is working correctly.”** Both QR choices carry `space_id=1` and `marketplace_request_id=1`. This is user-reported browser acceptance; it is not an independent inbox or delivery-ledger audit.
+
+The expanded `test/native-sponsor-handoff.test.js` passed against the composed native app and a fresh local PostgreSQL-compatible database. It submits the real native QR and campaign forms and verifies:
+
+- Approved placement, campus and contract dates prefill the QR form; another advertiser's submission for that request is denied.
+- Creating the QR preserves the selected advertiser and contract, and carries the saved request/QR IDs into campaign setup.
+- Campaign setup prefills the advertiser and destination. Saving the initial campaign preserves its exact destination URL, customer, organization and request IDs.
+- Native Basic setup automatically creates the active QR/campaign assignment, completes the request and links the original contract to the QR.
+- The advertiser sees the saved QR/campaign in native My Setup; the other synthetic advertiser does not.
+- Setup creates no scan/conversion events. The test does not fetch the redirect, send live email, or change deployed data.
+
+This checkpoint changes only test coverage and documentation. No application code, environment, deployment, live records or provider sending configuration changed. Continue browser acceptance with QR creation, campaign destination, then bounded scan/reporting and artwork/proof checks before promotion.
