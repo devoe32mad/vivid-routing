@@ -4,7 +4,7 @@ const path=require('node:path'),{Module,createRequire}=require('node:module');
 const {PGlite}=require('@electric-sql/pglite');
 const root=path.resolve(__dirname,'..'),load=createRequire(path.join(root,'package.json'));
 
-test('private review sends through native approval and the bounded adapter only after a valid POST',async()=>{
+test('private invitation continues through native setup, scoped QR routing and advertiser reports',async()=>{
  const db=new PGlite(),stores=[],mail=[];
  const keys=['STAGING_QA_PASSWORD','SESSION_SECRET','RESEND_API_KEY','NODE_ENV','BASE_URL','STAGING_ACCESS_SECRET'];
  const previous=Object.fromEntries(keys.map(k=>[k,process.env[k]]));
@@ -80,8 +80,28 @@ test('private review sends through native approval and the bounded adapter only 
   const offerPath=nativePage.match(/href="(\/click\/offer\/[^\"]+)"/)[1];r=await request(offerPath,sponsor);assert.equal(r.status,302);assert.ok(r.headers.get('location').startsWith(campaignBody.campaign_url));
   await query("UPDATE qr_codes SET is_imported=true,description='https://example.invalid/imported' WHERE id=$1",[qrId]);
   r=await request(scanPath,sponsor);assert.equal(r.status,302);assert.ok(r.headers.get('location').startsWith('https://example.invalid/imported?'));
+  // Read the real native reports, including another advertiser on the same campus.
+  const otherQr=(await query("INSERT INTO qr_codes(space_id,name) VALUES($1,'Other advertiser QR') RETURNING id",[f.loc])).rows[0].id;
+  const otherCampaign=(await query("INSERT INTO campaigns(user_id,name,advertiser) VALUES($1,'Other advertiser campaign','Other advertiser') RETURNING id",[f.users['sponsor-a']])).rows[0].id;
+  await query('INSERT INTO qr_campaigns(qr_id,campaign_id,is_active) VALUES($1,$2,true)',[otherQr,otherCampaign]);
+  await query("INSERT INTO events(qr_id,campaign_id,type) VALUES($1,$2,'scan'),($1,$2,'scan')",[otherQr,otherCampaign]);
+  const reportCells=(html,label)=>{
+   const row=[...html.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/g)].find(m=>m[1].includes(label));
+   assert.ok(row,'Native report row missing: '+label);
+   return [...row[1].matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/g)].map(m=>m[1].replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim());
+  };
+  const today=new Date().toISOString().slice(0,10),range=`?start_date=${today}&end_date=${today}`;
+  for(const [route,label,scanIndex]of [['/reports','Private native campaign',3],['/reports-qr','Private native QR',2],['/reports-location','Synthetic Campus A',2]]){
+   r=await request(route+range,sponsor);assert.equal(r.status,200);const reportHtml=await r.text();
+   assert.doesNotMatch(reportHtml,/REPORT ERROR|Other advertiser QR|Other advertiser campaign/);
+   const cells=reportCells(reportHtml,label);assert.equal(cells[scanIndex],'3',route+' reports the three native scans only');
+   assert.ok(cells.slice(scanIndex+1).every(cell=>cell==='—'),route+' keeps paid metrics masked on Basic');
+   r=await request(route+'?start_date=2000-01-01&end_date=2000-01-01',sponsor);assert.equal(r.status,200);assert.equal(reportCells(await r.text(),label)[scanIndex],'0',route+' applies the selected date range');
+   r=await request(route+range,other);assert.equal(r.status,200);const otherHtml=await r.text();assert.doesNotMatch(otherHtml,/Private native QR|Private native campaign/);
+   if(route==='/reports-location')assert.equal(reportCells(otherHtml,'Synthetic Campus A')[scanIndex],'2','Shared-campus report excludes the other advertiser scans');
+  }
   await query('UPDATE organizations SET is_active=false WHERE id=$1',[f.org]);assert.equal((await request(scanPath,sponsor)).status,404);
-  const counts=(await query('SELECT type,count(*)::int n FROM events GROUP BY type ORDER BY type')).rows;
+  const counts=(await query('SELECT type,count(*)::int n FROM events WHERE qr_id=$1 GROUP BY type ORDER BY type',[qrId])).rows;
   assert.deepEqual(counts,[{type:'destination_click',n:1},{type:'offer',n:1},{type:'scan',n:3}]);assert.equal(mail.length,1,'QR testing cannot send another invitation');
  }finally{if(server)await new Promise(resolve=>server.close(resolve));for(const store of stores)store.close();await db.close();for(const [k,v]of Object.entries(previous))if(v===undefined)delete process.env[k];else process.env[k]=v;}
 });
