@@ -86,6 +86,21 @@ test('native workflow keeps organization roles, plan ownership and linked report
    assert.deepEqual(await financial(),financialBefore,'Plan review does not change contracts, QR, events or placement responsibility');
    assert.deepEqual(reportTables(await(await request('/org-sales-reps'+base,cookies['owner-a'])).text()),repTablesBefore,'Native rep report counts and values stay unchanged');
   });
+  await t.test('active platform admins can edit plans and manage the native sales team without school membership',async()=>{
+   const route='/org-campaign-plans/'+plan.id+base;
+   for(const name of ['platform','platform-admin']){
+    assert.equal((await q('SELECT count(*)::int n FROM organization_users WHERE user_id=$1',[f.users[name]])).rows[0].n,0);
+    const fields=hidden(await(await request(route,cookies[name])).text());
+    const text='Draft checked by '+name;
+    const r=await request(route,cookies[name],{...valid,...fields,action:'draft',email_body:text});assert.equal(r.status,303,await r.text());
+    const saved=(await q('SELECT * FROM organization_campaign_plans WHERE id=$1',[plan.id])).rows[0];
+    assert.equal(saved.email_body,text);assert.equal(saved.updated_by,f.users[name]);assert.equal(saved.owner_user_id,f.users['manager-a']);
+    assert.equal(saved.sales_opportunity_id,plan.sales_opportunity_id);assert.equal(saved.task_id,plan.task_id);
+    const repFields=hidden(await(await request('/org-sales-reps'+base,cookies[name])).text());
+    assert.equal((await request('/org-sales-reps/reps'+base,cookies[name],{...repFields,name:'Synthetic rep created by '+name})).status,302);
+   }
+   assert.deepEqual(await financial(),financialBefore,'Platform edits preserve contract, QR, event and assignment records');
+  });
   await t.test('role changes are enforced on an already open plan without losing the saved work',async()=>{
    const route='/org-campaign-plans/'+plan.id+base;
    const before=(await q('SELECT * FROM organization_campaign_plans WHERE id=$1',[plan.id])).rows[0];
