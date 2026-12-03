@@ -47,6 +47,7 @@ async function bootstrap(pool, prepared) {
       await client.query('UPDATE users SET advertiser_customer_id=id WHERE id=$1',[ids['sponsor-a']]);
     }
     await require('./schema-gaps').apply(client);
+    await require('../workflow/schema').apply(client);
     await client.query('COMMIT');
   } catch (e) { await client.query('ROLLBACK'); throw e; }
   finally { client.release(); }
@@ -59,7 +60,8 @@ async function start() {
   const prepared = require('./prepare').prepare(root);
   const {Pool} = require('pg');
   const pool = new Pool({connectionString:process.env.DATABASE_URL,ssl:{rejectUnauthorized:false},max:2,connectionTimeoutMillis:10000});
-  try { await bootstrap(pool, prepared); } finally { await pool.end(); }
+  let workflowFixture;
+  try { await bootstrap(pool, prepared); workflowFixture=await require('./workflow-fixtures').seed(pool); } finally { await pool.end(); }
   // Use normal CommonJS dependencies, native pg and PostgreSQL-backed sessions; no VM or test account chooser.
   const filename = path.join(root,'.synthetic-staging-runtime.cjs');
   const native = new Module(filename, module);
@@ -77,7 +79,7 @@ async function start() {
   process.once('SIGTERM',()=>stop().then(()=>process.exit(0)));
   process.once('SIGINT',()=>stop().then(()=>process.exit(0)));
   try {
-    const evidence = await require('./verify').verify(process.env.BASE_URL,process.env.STAGING_QA_PASSWORD);
+    const evidence = await require('./verify').verify(process.env.BASE_URL,process.env.STAGING_QA_PASSWORD,workflowFixture);
     ready = true;
     const recovery = await require('./recovery').inspect(runtimePool);
     console.log(JSON.stringify({format:'vivid-staging-baseline-v1',ready:true,schemaHash:prepared.schemaHash,statements:prepared.statements.length,installers:prepared.applied.length,checks:evidence,recovery}));

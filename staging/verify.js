@@ -1,7 +1,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 
-async function verify(origin,password) {
+async function verify(origin,password,fixture) {
   const evidence=[];
   async function login(name,route='/login',organizationId) {
     const body = new URLSearchParams({email:name+'@staging.example.invalid',password});
@@ -37,6 +37,27 @@ async function verify(origin,password) {
   assert.equal(wrongOrg.status,403);evidence.push('foreign-organization-login-denied');
   const blocked=await get('/test-email',admin);assert.equal(blocked.status,403);evidence.push('test-email-disabled');
   const maintenance=await get('/init-db',admin);assert.equal(maintenance.status,403);evidence.push('native-maintenance-disabled');
+  if(fixture){
+    const base='?organization_id='+fixture.org;
+    const pipeline=await get('/org-sponsors'+base,owner);assert.equal(pipeline.status,200);
+    const body=await pipeline.text();
+    for(const sponsorId of fixture.sponsorIds.slice(0,2))assert.ok(body.includes('/org-sponsors/'+sponsorId+'?'),'Stable sponsor ID link missing');
+    assert.ok(body.includes('/org-sales-reps?')&&body.includes('/org-revenue-pipeline?'));evidence.push('workflow-stable-sponsor-cards');
+    const mgr=await login('manager-a','/org-login',fixture.org);
+    const allowed=await get('/org-sponsors/'+fixture.sponsorIds[0]+base,mgr);assert.equal(allowed.status,200);
+    const scopedBody=await allowed.text();assert.ok(!scopedBody.includes('Synthetic shared-location opportunity'));evidence.push('workflow-shared-location-record-hidden');
+    assert.equal((await get('/org-sponsors/'+fixture.sponsorIds[1]+base,mgr)).status,404);evidence.push('workflow-foreign-location-record-denied');
+    assert.equal((await get('/org-sponsors'+base+'&location_id='+fixture.hiddenLoc,mgr)).status,403);evidence.push('workflow-foreign-location-filter-denied');
+    assert.equal((await get('/org-sponsors?organization_id='+fixture.foreignOrg,owner)).status,403);evidence.push('workflow-foreign-organization-denied');
+    const reader=await login('reader-a','/org-login',fixture.org);
+    const readonly=await get('/org-sponsors/'+fixture.sponsorIds[0]+base,reader);assert.equal(readonly.status,200);
+    assert.ok(!/Save sales stage|Save follow-up/.test(await readonly.text()));evidence.push('workflow-read-only-controls');
+    const denied=await fetch(origin+'/org-workflow/opportunity/'+fixture.ops[0]+base,{method:'POST',redirect:'manual',headers:{cookie:reader,'content-type':'application/x-www-form-urlencoded','x-forwarded-proto':'https'},body:new URLSearchParams({stage:'Won',csrf:'invalid',version:'invalid'})});
+    assert.equal(denied.status,403);evidence.push('workflow-unsafe-write-denied');
+    const rep=await get('/org-sales-reps'+base,owner);assert.equal(rep.status,200);assert.match(await rep.text(),/Sales Rep Report/);evidence.push('workflow-native-sales-rep-report');
+    const revenue=await get('/org-revenue-pipeline'+base,owner);assert.equal(revenue.status,200);assert.match(await revenue.text(),/Revenue Pipeline/);evidence.push('workflow-native-revenue-pipeline');
+    const adminOverview=await get('/org-organization/'+fixture.org+'?organization_id='+fixture.org,admin);assert.equal(adminOverview.status,200);assert.match(await adminOverview.text(),/Sponsors &amp; Pipeline/);evidence.push('workflow-platform-admin-overview');
+  }
   return evidence;
 }
 module.exports={verify};

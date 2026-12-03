@@ -72,6 +72,9 @@ function prepare(root) {
   const anchor = 'const app = express();';
   if (source.split(anchor).length !== 2) throw Error('Native app boundary changed.');
   source = source.replace(anchor, anchor + '\nrequire("./staging/guard").middleware(app);');
+  const workflowAnchor = 'require("./responsibility-routes").register(app,{q,organizationNav});';
+  if(source.split(workflowAnchor).length!==2)throw Error('Workflow mount boundary changed.');
+  source=source.replace(workflowAnchor,'require("./workflow/routes").mount(app,{q,pool});\n'+workflowAnchor);
   source += '\nmodule.exports = {app,pool,q,hashPassword};\n';
   return {source, statements, applied, schemaHash:createHash('sha256').update(statements.join('\n')).digest('hex')};
 }

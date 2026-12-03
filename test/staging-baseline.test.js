@@ -59,7 +59,7 @@ test('native schema initializes synthetic records once and preserves them on res
     assert.equal((await require('../staging/recovery').inspect(client)).fixtureHash,changed.fixtureHash);
     assert.equal((await db.query('SELECT next_action FROM advertisers WHERE id=1')).rows[0].next_action,'Keep this saved work');
     assert.equal((await db.query('SELECT count(*)::int n FROM users')).rows[0].n,6);
-    assert.equal((await db.query('SELECT count(*)::int n FROM vivid_staging_schema_migrations')).rows[0].n,1);
+    assert.equal((await db.query('SELECT count(*)::int n FROM vivid_staging_schema_migrations')).rows[0].n,2);
   }finally{if(oldPassword===undefined)delete process.env.STAGING_QA_PASSWORD;else process.env.STAGING_QA_PASSWORD=oldPassword;await db.close();}
 });
 
