@@ -49,6 +49,7 @@ function prepare(root) {
     if (typeof installer.install === 'function') source = installer.install(source);
     applied.push(name);
   }
+  source = require('../workflow/native-onboarding').install(source);
   const ast = parse(source, {ecmaVersion:'latest'});
   const init = ast.body.find(n => n.type === 'FunctionDeclaration' && n.id.name === 'initDb');
   if (!init) throw Error('Native schema initializer missing.');

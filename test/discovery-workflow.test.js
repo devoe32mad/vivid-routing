@@ -79,3 +79,16 @@ test('provider transports bound requests, preserve provenance and reject unsafe/
  await assert.rejects(()=>p.openai({key:'test',fetcher:async()=>new Response(JSON.stringify({status:'incomplete',output:[]}))}).generate({}),/Incomplete/);
  assert.throws(()=>p.proposal({subject:'Header\nInjection',body:'x',review_notes:[]}));assert.throws(()=>p.criteria({keywords:'',search_location:'FL'}));assert.throws(()=>p.normalize([{name:'Missing provider identity'}]));
 });
+
+
+test('Apollo account results retain organization identity without merging duplicate names',()=>{
+ const {apolloCompanies}=require('../workflow/discovery-providers');
+ const rows=apolloCompanies({organizations:[{id:'org-1',name:'Same name',industry:'Dental'}],accounts:[{id:'account-91',organization_id:'org-1',name:'Same name'},{id:'account-92',organization_id:'org-2',name:'Same name',industry:'Restaurants'}]});
+ assert.deepEqual(rows.map(r=>r.provider_id),['org-1','org-2']);
+ assert.equal(rows[1].facts.business_type,'Restaurants');
+ assert.equal(apolloCompanies({accounts:[{id:'account-99',organization_id:'org-1',name:'Same name'}]})[0].provider_id,rows[0].provider_id);
+ assert.deepEqual(apolloCompanies({accounts:[]}),[]);
+ assert.throws(()=>apolloCompanies({accounts:[{id:'account-only',name:'Missing organization'}]}),/identity/);
+ assert.throws(()=>apolloCompanies({organizations:{},accounts:[]}),/response/);
+ assert.throws(()=>apolloCompanies({organizations:Array.from({length:26},(_,i)=>({id:String(i),name:'Company'}))}),/results/);
+});

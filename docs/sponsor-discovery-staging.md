@@ -45,3 +45,7 @@ Remaining: live-provider enablement and real response validation; verified conta
 All 17 local test groups passed. Railway deployment `ec19d92b-c4fb-49b8-b025-c46c6ee368be`, pinned to `abf81297c158ee7c6401944b2ca69da135cc63bb`, passed all 40 native acceptance checks against PostgreSQL at 10:33 Eastern on December 3, 2026. The health check succeeded at 10:33:32 Eastern. The sample company, plan, suggestion application and reviewed native CRM link were exercised by the deployed server.
 
 The recovery aggregate has six advertisers, six users, two organizations, three locations, one sales rep, one responsibility assignment, zero contracts and zero events. Its new fixture hash is `cf9095e54cd46b5c927db7ecc2fa086221e0581419bc3f911617e3cb360a327c`; the increase from five advertisers is the intentional fictional discovery acceptance record, not imported customer data. No public staging endpoint or outbound provider credentials were added. Production app and cron were rechecked and remain on `cc19111e4ebf646522e8b8c5e141c6b30a7a6048`.
+
+## Native handoff follow-up
+
+See `native-sponsor-handoff-staging.md` for the subsequent native approval/self-setup checks, selected-sponsor identity correction, and Apollo two-bucket response handling. The free connector lookup is separate from the still-disabled staging provider adapters.

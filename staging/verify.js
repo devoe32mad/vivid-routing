@@ -59,6 +59,14 @@ async function verify(origin,password,fixture) {
     const rep=await get('/org-sales-reps'+base,owner);assert.equal(rep.status,200);assert.match(await rep.text(),/Sales Rep Report/);evidence.push('workflow-native-sales-rep-report');
     const revenue=await get('/org-revenue-pipeline'+base,owner);assert.equal(revenue.status,200);assert.match(await revenue.text(),/Revenue Pipeline/);evidence.push('workflow-native-revenue-pipeline');
     const adminOverview=await get('/org-organization/'+fixture.org+'?organization_id='+fixture.org,admin);assert.equal(adminOverview.status,200);assert.match(await adminOverview.text(),/Sponsors &amp; Pipeline/);evidence.push('workflow-platform-admin-overview');
+    const approvalPath='/org-advertising-request/'+fixture.request;
+    const approvalPage=await get(approvalPath,owner);assert.equal(approvalPage.status,200);
+    assert.match(await approvalPage.text(),/name="csrf" value="[a-f0-9]{48}"/);evidence.push('native-approval-form-session-token');
+    const approvalPost=async(cookie,csrf)=>{const response=await fetch(origin+approvalPath+'/approve',{method:'POST',redirect:'manual',headers:{cookie,'content-type':'application/x-www-form-urlencoded','x-forwarded-proto':'https'},body:new URLSearchParams({csrf,contract_start_date:'2026-12-01',contract_end_date:'2027-11-30',billing_frequency:'Annual'})});await response.arrayBuffer();return response;};
+    assert.equal((await approvalPost(owner,'invalid')).status,403);evidence.push('native-approval-csrf-denied');
+    const readOnlyApproval=await get(approvalPath,reader);assert.equal(readOnlyApproval.status,200);
+    const readerApprovalToken=(await readOnlyApproval.text()).match(/name="csrf" value="([a-f0-9]{48})"/)[1];
+    assert.equal((await approvalPost(reader,readerApprovalToken)).status,403);evidence.push('native-approval-readonly-denied');
     evidence.push(...await require('./verify-campaign').verifyCampaign({origin,fixture,get,owner,reader,mgr}));
     evidence.push(...await require('./verify-discovery').verifyDiscovery({origin,fixture,get,owner,reader,mgr}));
   }
