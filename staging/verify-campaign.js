@@ -7,7 +7,7 @@ async function verifyCampaign({origin,fixture:f,get:request,owner,reader,mgr}){
  try{
  const evidence=[],base='?organization_id='+f.org,entry='/org-campaign-builder/new'+base+'&inventory_id='+f.inventory+'&advertiser_id='+f.sponsorIds[0];
  const hidden=html=>Object.fromEntries([...html.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)"/g)].map(m=>[m[1],m[2]]));
- const post=(path,body,cookie)=>fetch(origin+path,{method:'POST',redirect:'manual',headers:{cookie,'x-forwarded-proto':'https','content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams(body)});
+ const post=async(path,body,cookie)=>{lastRoute=path;const res=await fetch(origin+path,{method:'POST',redirect:'manual',headers:{cookie,'x-forwarded-proto':'https','content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams(body)});await res.clone().arrayBuffer();return res;};
  const builder=await get('/org-campaign-builder'+base,owner);assert.equal(builder.status,200);assert.match(await builder.text(),/Choose inventory/);evidence.push('campaign-native-inventory');
  let response=await get(entry,owner),path,html;
  if(response.status===303){path=response.headers.get('location');response=await get(path,owner);}

@@ -7,12 +7,14 @@ async function verify(origin,password,fixture) {
     const body = new URLSearchParams({email:name+'@staging.example.invalid',password});
     if (organizationId) body.set('organization_id',String(organizationId));
     const res = await fetch(origin+route,{method:'POST',redirect:'manual',headers:{'content-type':'application/x-www-form-urlencoded','x-forwarded-proto':'https'},body});
+    // Wait for the whole redirect response: express-session persists the session before its final byte.
+    await res.arrayBuffer();
     assert.equal(res.status,302,'Native login should redirect');
     const cookies=res.headers.getSetCookie();
     assert.ok(cookies.some(x=>/HttpOnly/i.test(x)&&/Secure/i.test(x)), 'Native session cookie must be secure');
     return cookies.map(x=>x.split(';')[0]).join('; ');
   }
-  async function get(route,cookie) { return fetch(origin+route,{redirect:'manual',headers:{'x-forwarded-proto':'https',...(cookie?{cookie}:{})}}); }
+  async function get(route,cookie) { const res=await fetch(origin+route,{redirect:'manual',headers:{'x-forwarded-proto':'https',...(cookie?{cookie}:{})}}); await res.clone().arrayBuffer(); return res; }
   const anonymous=await get('/my-setup');
   assert.equal(anonymous.status,302); evidence.push('anonymous-my-setup-denied');
   const admin=await login('platform');
