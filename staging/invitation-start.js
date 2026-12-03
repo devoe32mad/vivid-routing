@@ -23,6 +23,9 @@ function compose(prepared){
  let source=prepared.source.replace('require("./staging/guard").middleware(app);','require("./staging/invitation-guard").middleware(app);');
  const anchor='const resend = new Resend(process.env.RESEND_API_KEY);';
  if(source.split(anchor).length!==2)throw Error('Native mail boundary changed.');
+ const qrAnchor='app.get("/r/:qrId", async (req, res) => {';
+ if(source.split(qrAnchor).length!==2)throw Error('Native QR boundary changed.');
+ source=source.replace(qrAnchor,'require("./staging/invitation-qr").mount(app,{q,fixture:module.acceptanceFixture,activeCampaignForQr});\napp.locals.nativeAcceptanceQrGuard=true;\n'+qrAnchor);
  return source.replace(anchor,'const resend = module.invitationMail;');
 }
 function mountReview(app,{q,fixture,origin,password,mode}){
@@ -55,6 +58,7 @@ async function start(){
  }finally{await setupPool.end();}
  const source=compose(prepared);
  const filename=path.join(root,'.native-invitation-runtime.cjs'),native=new Module(filename,module);native.filename=filename;native.paths=Module._nodeModulePaths(root);
+ native.acceptanceFixture=fixture;
  native.invitationMail=create({q:(...args)=>native.exports.q(...args),fetch:sendFetch,apiKey:process.env.INVITATION_RESEND_KEY,from:process.env.INVITATION_FROM,origin,requestId:fixture.request,enabled:process.env.INVITATION_TEST_MODE==='manual'});
  native._compile(source,filename);
  const {app,pool,q}=native.exports;

@@ -24,6 +24,10 @@ function middleware(app){
   next();
  });
  // Keep the native staging operation restrictions, without its obsolete banner.
- app.use((req,res,next)=>/^\/(?:init-db|test-email|conversion|event|r\/|q\/|track|api\/|internal\/|admin\/(?:repair|diagnos|merge|marketing|square|google|meta|linkedin|tiktok|reddit|pinterest))/.test(req.path)?res.status(403).send('This operation is disabled in private staging.'):next());
+ app.use((req,res,next)=>{
+  // A second guard, mounted after native sessions, permits only this fixture's QR.
+  if(require('./invitation-qr').candidatePath(req.path))return app.locals.nativeAcceptanceQrGuard?next():res.status(403).send('This operation is disabled in private staging.');
+  return /^\/(?:init-db|test-email|conversion|event|r\/|q\/|track|api\/|internal\/|admin\/(?:repair|diagnos|merge|marketing|square|google|meta|linkedin|tiktok|reddit|pinterest))/.test(req.path)?res.status(403).send('This operation is disabled in private staging.'):next();
+ });
 }
 module.exports={validate,middleware,PROJECT,ENVIRONMENT};

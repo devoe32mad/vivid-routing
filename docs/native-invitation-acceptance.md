@@ -76,3 +76,13 @@ The expanded `test/native-sponsor-handoff.test.js` passed against the composed n
 - Setup creates no scan/conversion events. The test does not fetch the redirect, send live email, or change deployed data.
 
 This checkpoint changes only test coverage and documentation. No application code, environment, deployment, live records or provider sending configuration changed. Continue browser acceptance with QR creation, campaign destination, then bounded scan/reporting and artwork/proof checks before promotion.
+
+## Private QR opening correction
+
+Mike reported “This operation is disabled in private staging” when opening the QR. The acceptance guard blocked every `/r/` request, including the QR created by the approved synthetic setup journey. A staging-only boundary now permits the original native scan, Offer/Maps/Waze and Customer Action handlers for the exact acceptance request's QR. The original network-private staging guard and production entrypoint are unchanged.
+
+Every permitted visit still requires the owner-private gateway, an authenticated native customer, the exact synthetic request/organization, matching active advertiser/customer links, a nonarchived QR and the request's active campaign. Follow-up action clicks must reference a recent scan for that same QR and campaign; destination IDs must belong to that campaign. Anonymous visitors continue through native sign-in. Other accounts, QR IDs, malformed paths and non-GET requests are denied before recording events. Missing campaign setup offers a direct continuation instead of the blanket staging error; a saved inactive campaign points back to My Setup.
+
+Only these deliberate private QR visits write scan/click events, through the original native handlers, into the isolated acceptance database. No conversions or revenue are manufactured. General tracking/ingestion endpoints, payments, outreach, provider access and maintenance routes remain blocked. Invitation sending and its one-attempt receipt are unchanged.
+
+All 11 targeted invitation/native/baseline test groups passed after this change. The composed native HTTP journey covers incomplete setup, anonymous/wrong-account/unknown-QR/HEAD/POST denial, a Customer Action redirect retaining its scan ID, the legacy Offer path, an imported QR destination and access revoked after setup. The test records exactly three synthetic scans, one Customer Action click and one Offer click, with no conversion events or additional mail. Deployment is limited to `native-invitation-test`; the existing review, original private staging and production are not deployment targets.

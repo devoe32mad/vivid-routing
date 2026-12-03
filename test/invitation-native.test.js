@@ -23,6 +23,7 @@ test('private review sends through native approval and the bounded adapter only 
   // The selected sponsor is the SECOND of two records with the same name.
   await query('UPDATE organization_advertising_requests SET created_advertiser_id=$1 WHERE id=$2',[f.sponsorIds[1],f.request]);
   const filename=path.join(root,'.native-handoff-test.cjs'),native=new Module(filename,module);native.filename=filename;native.paths=Module._nodeModulePaths(root);
+  native.acceptanceFixture=f;
   native.require=name=>name==='pg'?{Pool:LocalPool}:name==='connect-pg-simple'?()=>TrackedStore:name==='resend'?{Resend:CapturedMail}:load(name);
   const transport=load('./staging/invitation-mail');
   await query(transport.SCHEMA);
@@ -43,8 +44,44 @@ test('private review sends through native approval and the bounded adapter only 
   assert.equal((await query('SELECT state FROM vivid_invitation_delivery')).rows[0].state,'accepted');
   r=await request('/_staging/invitation',reviewCookie,{csrf});assert.equal(r.status,302);assert.equal(mail.length,1);
   const setupPath=new URL(mail[0].html.match(/href="([^"]+)"/)[1]).pathname;
-  r=await request(setupPath);assert.equal(r.status,200);assert.match(await r.text(),/Create Your Password/);
+  r=await request(setupPath);assert.equal(r.status,200);const setupHtml=await r.text();assert.match(setupHtml,/Create Your Password/);
   const approved=(await query('SELECT * FROM organization_advertising_requests WHERE id=$1',[f.request])).rows[0];assert.equal(approved.created_advertiser_id,f.sponsorIds[1]);
   assert.equal((await request('/my-setup',cookies(r))).status,302);
+  const setupCookie=cookies(r),setupCsrf=setupHtml.match(/name="csrf" value="([^"]+)"/)[1];
+  r=await request(setupPath,setupCookie,{password,confirm_password:password,csrf:setupCsrf});assert.equal(r.status,302);const sponsor=cookies(r);
+  r=await request(r.headers.get('location'),sponsor);assert.equal(r.status,302);
+  const qrBody={marketplace_request_id:f.request,space_id:f.loc,name:'Private native QR',annual_cost:'1000',live_date:'2026-12-03',end_date:'2027-12-02'};
+  r=await request('/admin/new-qr',sponsor,qrBody);assert.match(await r.text(),/QR Code Created Successfully/);
+  const qrId=(await query('SELECT created_qr_id FROM organization_advertising_requests WHERE id=$1',[f.request])).rows[0].created_qr_id;
+  const scanPath='/r/'+qrId;
+  r=await request(scanPath,sponsor);assert.equal(r.status,409);assert.match(await r.text(),/Continue campaign setup/);
+  const campaignBody={marketplace_request_id:f.request,qr_id:qrId,name:'Private native campaign',advertiser:'Synthetic Duplicate Sponsor',campaign_url:'https://example.invalid/native-offer',destination_name:'Test offer',destination_type:'offer',destination_url:'https://example.invalid/native-offer',start_date:'2026-12-03',end_date:'2027-12-02'};
+  r=await request('/admin/new-campaign',sponsor,campaignBody);assert.match(await r.text(),/Sponsorship Setup Complete/);
+  const campaignId=(await query('SELECT created_campaign_id FROM organization_advertising_requests WHERE id=$1',[f.request])).rows[0].created_campaign_id;
+  assert.equal((await request(scanPath)).status,302,'Anonymous scans require advertiser sign-in');
+  assert.equal((await fetch(origin+scanPath,{redirect:'manual'})).status,401,'The backend still requires the private gateway');
+  const other=cookies(await request('/login','',{email:'sponsor-a@staging.example.invalid',password}));
+  assert.equal((await request(scanPath,other)).status,404);
+  assert.equal((await request('/r/999999',sponsor)).status,404);
+  assert.equal((await request(scanPath,sponsor,{anything:'posted'})).status,405);
+  assert.equal((await fetch(origin+scanPath,{method:'HEAD',headers:{'x-vivid-staging-auth':process.env.STAGING_ACCESS_SECRET,'x-forwarded-proto':'https',cookie:sponsor}})).status,405,'HEAD must not record a scan');
+  assert.equal((await request('/conversion',sponsor)).status,403);assert.equal((await request('/event',sponsor)).status,403);assert.equal((await request('/test-email',sponsor)).status,403);
+  assert.equal((await query('SELECT count(*)::int n FROM events')).rows[0].n,0,'Denied and incomplete requests create no events');
+  r=await request(scanPath,sponsor);assert.equal(r.status,302);assert.equal(r.headers.get('x-vivid-environment'),'synthetic-invitation-test');
+  const actionUrl=r.headers.get('location');assert.match(actionUrl,/^\/destination-click\//);
+  const scan=(await query("SELECT * FROM events WHERE type='scan'")).rows[0];assert.equal(scan.qr_id,qrId);assert.equal(scan.campaign_id,campaignId);
+  assert.equal((await request(actionUrl.replace(/vivid_click_id=[^&]+/,'vivid_click_id=wrong'),sponsor)).status,403);
+  assert.equal((await request(actionUrl,other)).status,404);
+  r=await request(actionUrl,sponsor);assert.equal(r.status,302);const destination=new URL(r.headers.get('location'));assert.equal(destination.origin+destination.pathname,campaignBody.destination_url);assert.equal(destination.searchParams.get('vivid_click_id'),scan.vivid_click_id);
+  const clicks=(await query("SELECT * FROM events WHERE type='destination_click'")).rows;assert.equal(clicks.length,1);assert.equal(clicks[0].vivid_click_id,scan.vivid_click_id);
+  // Legacy Offer campaigns and imported QRs keep their native destinations too.
+  await query('UPDATE campaign_destinations SET is_active=false WHERE campaign_id=$1',[campaignId]);
+  r=await request(scanPath,sponsor);assert.equal(r.status,200);const nativePage=await r.text();assert.match(nativePage,/Private native setup test/);
+  const offerPath=nativePage.match(/href="(\/click\/offer\/[^\"]+)"/)[1];r=await request(offerPath,sponsor);assert.equal(r.status,302);assert.ok(r.headers.get('location').startsWith(campaignBody.campaign_url));
+  await query("UPDATE qr_codes SET is_imported=true,description='https://example.invalid/imported' WHERE id=$1",[qrId]);
+  r=await request(scanPath,sponsor);assert.equal(r.status,302);assert.ok(r.headers.get('location').startsWith('https://example.invalid/imported?'));
+  await query('UPDATE organizations SET is_active=false WHERE id=$1',[f.org]);assert.equal((await request(scanPath,sponsor)).status,404);
+  const counts=(await query('SELECT type,count(*)::int n FROM events GROUP BY type ORDER BY type')).rows;
+  assert.deepEqual(counts,[{type:'destination_click',n:1},{type:'offer',n:1},{type:'scan',n:3}]);assert.equal(mail.length,1,'QR testing cannot send another invitation');
  }finally{if(server)await new Promise(resolve=>server.close(resolve));for(const store of stores)store.close();await db.close();for(const [k,v]of Object.entries(previous))if(v===undefined)delete process.env[k];else process.env[k]=v;}
 });
