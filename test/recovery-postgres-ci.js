@@ -7,11 +7,11 @@ async function main(){
  assert.equal(env.SOURCE_EXPECTED_HOST,'source');assert.equal(env.TARGET_EXPECTED_HOST,'target');
  const config=recovery.configuration(env);
  const writer=new Pool({...config.source.pool,options:'-c timezone=UTC'});
- const adapter={query:(s,p)=>writer.query(s,p),exec:async s=>{const r=await writer.query(s);return Array.isArray(r)?r:[r];},close:()=>writer.end()};
+ const adapter={query:(s,p)=>writer.query(s,p),exec:async s=>{const r=await writer.query(s);return Array.isArray(r)?r:[r];},close:async()=>{}};
  try{
   const f=await fixture(adapter);await f.query('DROP TABLE vivid_staging_schema_migrations');
   let concurrent=false;
-  const result=await recovery.run(env,{execute:async(file,args,childEnv)=>{
+  const result=await recovery.run(env,{report:r=>console.log(JSON.stringify(r)),execute:async(file,args,childEnv)=>{
    if(file==='pg_dump'){
     // A real write after checkpoint must not enter the exported dump snapshot.
     await writer.query("UPDATE users SET name='Concurrent change' WHERE id=101");concurrent=true;
@@ -26,4 +26,4 @@ async function main(){
   console.log('PostgreSQL 18 logical restore, concurrent snapshot, migration, rerun refusal: passed');
  }finally{await writer.end();}
 }
-main().catch(e=>{console.error(e.message);process.exitCode=1;});
+main().catch(e=>{console.error(e.stack);process.exitCode=1;});

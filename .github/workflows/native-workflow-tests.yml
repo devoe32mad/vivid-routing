@@ -32,14 +32,14 @@ jobs:
           POSTGRES_PASSWORD: synthetic-ci-only
           POSTGRES_DB: railway
           PGDATA: /var/lib/postgresql/data/pgdata
-        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 20
+        options: --health-cmd "pg_isready -U postgres -d railway" --health-interval 5s --health-timeout 5s --health-retries 20
       target:
         image: ghcr.io/railwayapp-templates/postgres-ssl:18
         env:
           POSTGRES_PASSWORD: synthetic-ci-only
           POSTGRES_DB: railway
           PGDATA: /var/lib/postgresql/data/pgdata
-        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 20
+        options: --health-cmd "pg_isready -U postgres -d railway" --health-interval 5s --health-timeout 5s --health-retries 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
