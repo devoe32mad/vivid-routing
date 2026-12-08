@@ -1,6 +1,6 @@
 # Enterprise portal replacement
 
-Status as of December 8, 2026: shared enterprise layout prepared for private acceptance; the complete replacement is not deployed to production.
+Status as of December 8, 2026: shared enterprise layout deployed for private acceptance; the complete replacement is not deployed to production.
 
 ## Scope agreed with Mike
 
@@ -37,6 +37,20 @@ A new enterprise receives an explicit next-step card: add its first location, th
 `/_staging/enterprise` is mounted only by the private invitation launcher and only when the replacement flag is enabled. It offers fixed synthetic organization-admin, location-manager and reader accounts, using the original login handler and PostgreSQL session. It requires the existing private gateway and a POST form token; page loads do not authenticate or send email. No platform-admin option, credentials in HTML, production route or live account impersonation is added.
 
 Validation with the replacement enabled: **29 passing checks** across native roles, sponsor handoff, Excel/PDF parity, private invitation, mail boundaries and staging baseline. Includes 40 native page/role combinations, following primary navigation back into the correct builder, concurrent organizations, new-enterprise native location creation, test-account entry, revoked/read-only access and unchanged financial/responsibility/QR records. Mail remains locally captured. Browser visual review and deployed checks remain separate.
+
+With the flag absent, **12 checks passed** for native roles, sponsor handoff and persisted login sessions. The composed production source contains no enterprise-review test entry.
+
+## Private deployment checkpoint
+
+- Code commit: `c232ef531fd079597a5c41a5c92cfe8651c11551`; tree matches the tested local change.
+- Railway app: `native-invitation-test`, `c11fa076-e9e8-49fe-b5fc-e2c87f4effeb`, in private-review `b081ab8b-9e62-4a12-b721-856b836690a4`.
+- Applied patch `1be74230-9d18-4758-bfac-e011bcabb23d` changed only this app's source branch/commit and added the portal opt-in flag. No domain, database, credentials, mail settings, original review or production service changes.
+- Deployment `d227e0f5-2c69-4a3b-a608-873b31020d16` reached **SUCCESS**, December 8, 2026, 1:12 PM Eastern; health check passed.
+- Review entry: https://vivid-native-setup-test.michaelandrewdevoe.chatgpt.site/_staging/enterprise . Choose **Open as organization administrator** for the enterprise view; restricted test accounts are also available.
+- The owner-only Site policy is unchanged (owner only, no external visitors). The browser reached its ChatGPT sign-in gate, so an authenticated visual walkthrough was not completed. No user password was requested or entered.
+- Production read-back remains `27ebb7e315beebd13e60f99be56659d1cc0caef2`, deployment `eaded6ad-eb39-4803-a72d-e8f249dd34f0`, with no staged changes.
+
+This is a review checkpoint, not acceptance of the complete enterprise replacement. Shared navigation is in place; remaining page-level parity and full new-customer onboarding acceptance are still open.
 
 ## Still required for the full replacement
 
