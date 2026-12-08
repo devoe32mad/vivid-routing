@@ -62,6 +62,8 @@ The chooser now retires its old session after native login succeeds and before r
 
 The private launcher also waits for a deployed HTTP self-check of all three review roles before reporting healthy. It follows account selection to the real overview and refresh using browser-style cookie handling. This uses only synthetic sessions, logs status codes without credentials, and sends no email. Browser visual acceptance remains separate.
 
+Correction deployed at commit `b7eb68ff8b7fab91fc01f05cb902d69d244f8103` in deployment `b798c35a-ac3c-4536-8dfd-493e94986ab9`, **SUCCESS** December 8, 2026, 1:25 PM Eastern. The deployed `native-enterprise-entry-verified` event confirms owner, manager and reader each reached overview **200** and refresh **200** before health passed. The only Railway change was this test app's commit pin (patch `25f1f4f8-6c3a-4500-9b17-c74d813585f4`). A further flag-off advertiser handoff test passes; composed production source hash remains `9dcdd794f29abfb9ce33f019e35da47cde0643098d6805c25a2fd41eb929b5bd`. The private review URL is unchanged.
+
 ## Still required for the full replacement
 
 1. Port the reviewed sandbox enterprise views and workflow, including private-adapter fixes, onto organization-scoped native records. Exclude hardcoded SJN identities, bundled example businesses and simulated onboarding/checkout.
