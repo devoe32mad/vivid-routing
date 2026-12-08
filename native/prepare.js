@@ -27,6 +27,7 @@ function prepare(root){
  const c=composer(root);
  for(const entry of INSTALLERS){const [name,method]=Array.isArray(entry)?entry:[entry];c.apply(name,method);}
  let source=require('../workflow/native-onboarding').install(c.source);
+ source=require('../enterprise/report-exports').install(source);
  const anchor='require("./responsibility-routes").register(app,{q,organizationNav});';
  if(source.split(anchor).length!==2)throw Error('Workflow mount boundary changed.');
  source=source.replace(anchor,'require("./workflow/routes").mount(app,{q,pool});\n'+anchor);
