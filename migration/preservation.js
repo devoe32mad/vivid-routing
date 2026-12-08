@@ -16,11 +16,15 @@ const FORMAT='vivid-record-preservation-v1';
 const stable=v=>Array.isArray(v)?v.map(stable):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,stable(v[k])])):v;
 const hash=v=>createHash('sha256').update(JSON.stringify(stable(v))).digest('hex');
 
-async function capture(pool,{maxRows=100000}={}){
+async function capture(pool,{maxRows=100000,snapshotId}={}){
   if(!Number.isSafeInteger(maxRows)||maxRows<1||maxRows>100000)throw Error('Invalid preservation row limit.');
+  if(snapshotId!==undefined&&!/^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{8}-[0-9]+$/.test(snapshotId))throw Error('Invalid exported snapshot.');
   const c=await pool.connect();let destroy=false;
   try{
     await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    // PostgreSQL snapshot identifiers are not bind parameters. Accept only the
+    // server's strict identifier format, before any query acquires a snapshot.
+    if(snapshotId!==undefined)await c.query("SET TRANSACTION SNAPSHOT '"+snapshotId+"'");
     await c.query("SET LOCAL statement_timeout='15s'");
     await c.query("SET LOCAL lock_timeout='2s'");
     await c.query("SET LOCAL idle_in_transaction_session_timeout='30s'");

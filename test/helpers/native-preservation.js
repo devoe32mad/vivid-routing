@@ -1,7 +1,6 @@
 'use strict';
 const path=require('node:path'),{PGlite}=require('@electric-sql/pglite');
-async function fixture(){
-  const db=new PGlite();
+async function fixture(db=new PGlite()){
   const query=async(sql,values)=>values?.length?db.query(sql,values):(await db.exec(sql)).at(-1);
   const client={query,release(){}},pool={connect:async()=>client};
   try{
