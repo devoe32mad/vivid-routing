@@ -34,7 +34,9 @@ test('private invitation continues through native setup, scoped QR routing and a
   const origin='http://127.0.0.1:'+server.address().port;
   load('./staging/invitation-start').mountReview(native.exports.app,{q:query,fixture:f,origin,password,mode:'manual'});
   load('./staging/enterprise-review').mount(native.exports.app,{q:query,fixture:f,origin,password});
-  const cookies=r=>r.headers.getSetCookie().map(c=>c.split(';')[0]).join('; ');
+  // Browsers replace an existing cookie with the last Set-Cookie for its name.
+  // Sending duplicate Cookie names hides a stale-session overwrite in tests.
+  const cookies=r=>[...new Map(r.headers.getSetCookie().map(c=>{const value=c.split(';')[0];return [value.slice(0,value.indexOf('=')),value];})).values()].join('; ');
   const request=async(url,cookie,body)=>{const r=await fetch(origin+url,{method:body?'POST':'GET',redirect:'manual',headers:{'x-vivid-staging-auth':process.env.STAGING_ACCESS_SECRET,'x-forwarded-proto':'https',...(cookie?{cookie}:{}),...(body?{'content-type':'application/x-www-form-urlencoded'}:{})},...(body?{body:new URLSearchParams(body)}:{})});await r.clone().arrayBuffer();return r;};
   if(process.env.VIVID_ENTERPRISE_PORTAL==='sandbox-replacement-v1'){
    assert.equal((await fetch(origin+'/_staging/enterprise',{redirect:'manual'})).status,401,'review accounts are not public');
@@ -43,14 +45,25 @@ test('private invitation continues through native setup, scoped QR routing and a
    const token=html.match(/name="csrf" value="([^"]+)"/)[1];
    assert.equal((await request('/_staging/enterprise',reviewCookie,{csrf:'bad',role:'owner'})).status,403);
    assert.equal((await request('/_staging/enterprise',reviewCookie,{csrf:token,role:'platform'})).status,400);
+   let currentCookie=reviewCookie,currentToken=token;
    for(const role of ['owner','manager','reader']){
-    const signed=await request('/_staging/enterprise',reviewCookie,{csrf:token,role});assert.equal(signed.status,303,await signed.clone().text());
-    const home=await request(signed.headers.get('location'),cookies(signed));assert.equal(home.status,200);
+    const previousCookie=currentCookie;
+    const signed=await request('/_staging/enterprise',currentCookie,{csrf:currentToken,role});assert.equal(signed.status,303,await signed.clone().text());
+    assert.equal(signed.headers.getSetCookie().filter(c=>/^connect\.sid=/.test(c)).length,1,'account selection must emit exactly one native session cookie');
+    currentCookie=cookies(signed);
+    const home=await request(signed.headers.get('location'),currentCookie);assert.equal(home.status,200);
     const content=await home.text();assert.match(content,/data-enterprise-portal="sandbox-replacement-v1"/);
     assert.equal(content.includes('href="/org-operations?'),role==='owner');
     if(role==='reader')assert.doesNotMatch(content,/\+ Add Sponsorship/);
+    assert.equal((await request('/org-locations?organization_id='+f.org,currentCookie)).status,200,'session survives a second page');
+    assert.equal((await request(signed.headers.get('location'),cookies(home))).status,200,'session survives refresh and rolling cookies');
+    assert.equal((await request(signed.headers.get('location'),previousCookie)).status,403,'replaced chooser/account session is retired');
+    const reopened=await request('/_staging/enterprise',currentCookie),reopenedHtml=await reopened.text();
+    currentCookie=cookies(reopened);currentToken=reopenedHtml.match(/name="csrf" value="([^"]+)"/)[1];
    }
    assert.equal(mail.length,0,'review account selection cannot send invitations');
+   assert.deepEqual(await load('./staging/enterprise-review').verifyEntry(origin),['owner','manager','reader'].map(role=>({role,overview:200,refresh:200})));
+   assert.equal(mail.length,0,'deployed readiness checks cannot send invitations');
   }
   const login=await request('/org-login','',{email:'owner-a@staging.example.invalid',password,organization_id:f.org});assert.equal(login.status,302);const owner=cookies(login);
   let r=await request('/_staging/invitation');const page=await r.text(),reviewCookie=cookies(r);assert.match(page,/Send test invitation to Mike/);assert.equal(mail.length,0);

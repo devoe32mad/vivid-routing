@@ -30,10 +30,44 @@ function mount(app,{q,fixture,origin,password}) {
       await response.arrayBuffer();
       if (response.status!==302) throw Error('Native test sign-in failed.');
       const cookies=response.headers.getSetCookie().filter(value=>/^connect\.sid=/.test(value));
-      if (!cookies.length) throw Error('Native session was not saved.');
+      if (cookies.length!==1) throw Error('Native session was not saved unambiguously.');
+      // The native login has saved a new session. Retire the chooser session
+      // before responding: rolling sessions would otherwise append its old
+      // cookie after the login cookie, and browsers keep that last value.
+      await new Promise((resolve,reject)=>req.session.destroy(error=>error?reject(error):resolve()));
       res.setHeader('Set-Cookie',cookies);
       return res.redirect(303,'/org-organization/'+fixture.org+'?organization_id='+fixture.org);
     } catch { return res.status(503).send('This test account could not be opened. Its native login and access must be checked.'); }
   });
 }
-module.exports={mount};
+async function verifyEntry(origin) {
+  const jar=new Map(),checks=[];
+  const request=async(path,body)=>{
+    const response=await fetch(origin+path,{method:body?'POST':'GET',redirect:'manual',headers:{
+      'x-forwarded-proto':'https','x-vivid-staging-auth':process.env.STAGING_ACCESS_SECRET,
+      cookie:[...jar.values()].join('; '),...(body?{'content-type':'application/x-www-form-urlencoded'}:{})
+    },...(body?{body:new URLSearchParams(body)}:{})});
+    // Match the browser: the last value replaces an older cookie of that name.
+    for(const header of response.headers.getSetCookie()){
+      const value=header.split(';')[0],name=value.slice(0,value.indexOf('='));
+      if(name==='connect.sid')jar.set(name,value);
+    }
+    return {response,html:await response.text()};
+  };
+  for(const role of ['owner','manager','reader']){
+    const entry=await request('/_staging/enterprise');
+    const token=entry.html.match(/name="csrf" value="([a-f0-9]{48})"/)?.[1];
+    if(entry.response.status!==200||!token)throw Error('Enterprise review entry unavailable.');
+    const signed=await request('/_staging/enterprise',{csrf:token,role});
+    const destination=signed.response.headers.get('location');
+    if(signed.response.status!==303||!/^\/org-organization\/\d+\?organization_id=\d+$/.test(destination||'')||signed.response.headers.getSetCookie().filter(c=>/^connect\.sid=/.test(c)).length!==1)throw Error('Enterprise review session handoff failed.');
+    const overview=await request(destination),refresh=await request(destination);
+    for(const result of [overview,refresh])if(result.response.status!==200||!result.html.includes('data-enterprise-portal="sandbox-replacement-v1"'))throw Error('Enterprise review session did not survive navigation.');
+    if(overview.html.includes('href="/org-operations?')!==(role==='owner'))throw Error('Enterprise review role scope mismatch.');
+    checks.push({role,overview:overview.response.status,refresh:refresh.response.status});
+  }
+  // Clean up the final synthetic verification session through native logout.
+  await request('/org-logout');
+  return checks;
+}
+module.exports={mount,verifyEntry};

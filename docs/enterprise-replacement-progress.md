@@ -52,6 +52,16 @@ With the flag absent, **12 checks passed** for native roles, sponsor handoff and
 
 This is a review checkpoint, not acceptance of the complete enterprise replacement. Shared navigation is in place; remaining page-level parity and full new-customer onboarding acceptance are still open.
 
+## Review sign-in correction
+
+Mike reported `Sign in to your organization to continue` immediately after account selection. Deployed request logs confirmed the chooser POST returned 303 and the subsequent organization overview returned 403.
+
+The chooser relayed a successful native login cookie, but its own rolling session appended a second `connect.sid` cookie. A browser retained the last, unauthenticated session. The original test combined both cookie values into the request header, where the parser picked the first, incorrectly hiding the fault. A new assertion reproduced the failure: two session cookies instead of one.
+
+The chooser now retires its old session after native login succeeds and before relaying the sole new session cookie. No authorization, gateway restriction, production login, password or advertiser route is changed. Tests now use browser-style last-cookie replacement, verify the old session is unusable, switch among all three permitted roles, and check a second page and refresh. All seven targeted invitation/mail checks pass, including the existing advertiser handoff with locally captured mail.
+
+The private launcher also waits for a deployed HTTP self-check of all three review roles before reporting healthy. It follows account selection to the real overview and refresh using browser-style cookie handling. This uses only synthetic sessions, logs status codes without credentials, and sends no email. Browser visual acceptance remains separate.
+
 ## Still required for the full replacement
 
 1. Port the reviewed sandbox enterprise views and workflow, including private-adapter fixes, onto organization-scoped native records. Exclude hardcoded SJN identities, bundled example businesses and simulated onboarding/checkout.

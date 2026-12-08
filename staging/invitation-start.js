@@ -62,10 +62,18 @@ async function start(){
  native.invitationMail=create({q:(...args)=>native.exports.q(...args),fetch:sendFetch,apiKey:process.env.INVITATION_RESEND_KEY,from:process.env.INVITATION_FROM,origin,requestId:fixture.request,enabled:process.env.INVITATION_TEST_MODE==='manual'});
  native._compile(source,filename);
  const {app,pool,q}=native.exports;
- app.get('/_staging/health',async(req,res)=>{try{await q('SELECT 1');res.json({ready:true,environment:'native-invitation-test'});}catch{res.status(503).json({ready:false});}});
+ let ready=false;
+ app.get('/_staging/health',async(req,res)=>{try{await q('SELECT 1');res.status(ready?200:503).json({ready,environment:'native-invitation-test'});}catch{res.status(503).json({ready:false});}});
  mountReview(app,{q,fixture,origin:'http://127.0.0.1:'+Number(process.env.PORT||3000),password:process.env.STAGING_QA_PASSWORD,mode:process.env.INVITATION_TEST_MODE});
  require('./enterprise-review').mount(app,{q,fixture,origin:'http://127.0.0.1:'+Number(process.env.PORT||3000),password:process.env.STAGING_QA_PASSWORD});
  const server=await new Promise(resolve=>{const s=app.listen(Number(process.env.PORT||3000),'0.0.0.0',()=>resolve(s));});
+ try{
+  if(require('../enterprise/portal').enabled()){
+   const checks=await require('./enterprise-review').verifyEntry('http://127.0.0.1:'+Number(process.env.PORT||3000));
+   console.log(JSON.stringify({format:'native-enterprise-entry-verified',checks}));
+  }
+  ready=true;
+ }catch(error){await new Promise(resolve=>server.close(resolve));await pool.end();throw error;}
  process.once('SIGTERM',()=>server.close(()=>pool.end().then(()=>process.exit(0))));
  console.log(JSON.stringify({format:'native-invitation-test-ready',request:fixture.request,mode:process.env.INVITATION_TEST_MODE,synthetic:true}));
 }
