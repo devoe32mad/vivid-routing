@@ -1,8 +1,14 @@
 'use strict';
 const {access,fail,id}=require('./access'),store=require('./campaign-store'),view=require('./campaign-view'),base=require('./view');
 function mount(app,{q,pool,token,checkToken,transaction,providers={}}){
- const handle=fn=>async(req,res)=>{try{res.set('Cache-Control','private, no-store');await fn(req,res);}catch(e){if(!e.status)console.error('Campaign plan request failed:',e.code||e.message);res.status(e.status||500).send(base.h(e.status?e.message:'Unable to load this campaign plan. Please try again.'));}};
+ const handle=fn=>async(req,res,next)=>{try{res.set('Cache-Control','private, no-store');await fn(req,res,next);}catch(e){if(!e.status)console.error('Campaign plan request failed:',e.code||e.message);res.status(e.status||500).send(base.h(e.status?e.message:'Unable to load this campaign plan. Please try again.'));}};
  const plan=(d,value)=>{const p=d.plans.find(p=>p.id===id(value));if(!p)throw fail('Campaign plan not found in your permitted records.',404);return p;};
+ // Historical enterprise entry links must reach the reviewed workspace too.
+ // Advertiser help-request/detail routes and the advertiser portal are unchanged.
+ for(const entry of ['/org-ai-growth','/org-ai-growth/app','/org-campaign-builder-requests'])app.get(entry,handle(async(req,res,next)=>{
+  if(!require('../enterprise/campaign-builder').enabled())return next();
+  const s=await access(req,q);res.redirect(303,base.url(s,'/org-campaign-builder'));
+ }));
  app.get('/org-campaign-builder',handle(async(req,res)=>{const s=await access(req,q),d=await store.load(q,s);if(req.query.inventory_id&&!d.inventory.some(i=>i.id===id(req.query.inventory_id)))throw fail('Placement not found.',404);token(req);res.send(view.list(s,d,req.query));}));
  app.get('/org-campaign-builder/new',handle(async(req,res)=>{const s=await access(req,q),d=await store.load(q,s),{i,a}=store.selections(d,req.query.inventory_id,req.query.advertiser_id);const prior=d.plans.find(p=>p.inventory_id===i.id&&p.advertiser_id===a.id);if(prior)return res.redirect(303,base.url(s,'/org-campaign-plans/'+prior.id));if(!store.available(i))throw fail('This placement is no longer available.',409);res.send(view.editor(s,d,i,a,store.defaults(s,d,i,a),token(req),await store.canPrice(q,s,i.space_id)));}));
  app.get('/org-campaign-plans/:id',handle(async(req,res)=>{const s=await access(req,q),d=await store.load(q,s),p=plan(d,req.params.id),{i,a}=store.selections(d,p.inventory_id,p.advertiser_id);const activity=(await q('SELECT x.action,x.version,x.created_at,u.name AS actor_name FROM organization_campaign_plan_activity x JOIN users u ON u.id=x.actor_id WHERE x.organization_id=$1 AND x.plan_id=$2 ORDER BY x.version DESC LIMIT 30',[s.organizationId,p.id])).rows;res.send(view.editor(s,d,i,a,p,token(req),await store.canPrice(q,s,i.space_id),{activity,saved:req.query.saved==='1',assistance:require('./discovery-view').assistance(s,p,(await q('SELECT * FROM organization_outreach_proposals WHERE organization_id=$1 AND plan_id=$2 ORDER BY id DESC LIMIT 20',[s.organizationId,p.id])).rows,token(req),providers.drafts)}));}));

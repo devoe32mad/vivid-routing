@@ -65,7 +65,10 @@ async function verifyEntry(origin) {
     for(const result of [overview,refresh])if(result.response.status!==200||!result.html.includes('data-enterprise-portal="sandbox-replacement-v1"'))throw Error('Enterprise review session did not survive navigation.');
     if(!overview.html.includes('data-today-work')||!overview.html.includes('data-sponsor-work')||!overview.html.includes('data-enterprise-navigation="review-reference"')||overview.html.includes('<aside'))throw Error('Enterprise Overview does not match the reference structure.');
     if(overview.html.includes('href="/org-operations?')!==(role==='owner'))throw Error('Enterprise review role scope mismatch.');
-    checks.push({role,overview:overview.response.status,refresh:refresh.response.status});
+    const organizationId=new URL(destination,origin).searchParams.get('organization_id');
+    const builder=await request('/org-campaign-builder?organization_id='+organizationId);
+    if(builder.response.status!==200||!builder.html.includes('data-campaign-builder="review-reference"')||!builder.html.includes('Choose from your inventory')||builder.html.includes('aria-label="Campaign steps"'))throw Error('Campaign Builder is not the reviewed sponsor workspace.');
+    checks.push({role,overview:overview.response.status,refresh:refresh.response.status,builder:builder.response.status});
   }
   // Clean up the final synthetic verification session through native logout.
   await request('/org-logout');

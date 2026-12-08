@@ -111,7 +111,7 @@ test('native workflow keeps organization roles, plan ownership and linked report
    const reader=await(await request('/org-organization/'+f.org+base,cookies['reader-a'])).text();
    assert.doesNotMatch(reader,/\+ Add Sponsorship|href="\/org-operations\?/);
    const builder=await(await request('/org-campaign-builder'+base,cookies['owner-a'])).text();
-   assert.match(builder,/aria-label="Enterprise navigation"/);
+   assert.match(builder,process.env.VIVID_ENTERPRISE_PORTAL==='sandbox-replacement-v1'?/aria-label="Campaign Builder workflow"/:/aria-label="Enterprise navigation"/);
    assert.deepEqual(await financial(),financialBefore,'Navigation does not change contracts, events, QR or responsibility');
   });
   if(process.env.VIVID_ENTERPRISE_PORTAL==='sandbox-replacement-v1')await t.test('replacement navigation survives native location/report pages, refreshes and simultaneous organizations',async()=>{
@@ -137,7 +137,7 @@ test('native workflow keeps organization roles, plan ownership and linked report
      assert.ok(links.some(u=>u.pathname==='/org-sponsors'));
      const builder=links.find(u=>u.pathname==='/org-campaign-builder');assert.ok(builder);
      const follow=await request(builder.pathname+builder.search,cookies[name]);assert.equal(follow.status,200);
-     const html=await follow.text();navOf(html);assert.match(html,/Choose inventory/);assert.doesNotMatch(html,/Sponsor campaign collaboration/);
+     const html=await follow.text();assert.match(html,/data-campaign-builder="review-reference"/);assert.match(html,/Choose from your inventory/);assert.doesNotMatch(html,/aria-label="Campaign steps"|Existing campaign briefs/);assert.match(html,/Choose inventory/);assert.doesNotMatch(html,/Sponsor campaign collaboration/);
     }
    }
    const parallel=await Promise.all([f.org,f.foreignOrg,f.org,f.foreignOrg].map(async org=>{
@@ -146,6 +146,40 @@ test('native workflow keeps organization roles, plan ownership and linked report
    for(const {org,nav}of parallel)for(const m of nav.matchAll(/href="([^"]+)"/g))assert.equal(new URL(m[1].replaceAll('&amp;','&'),'https://example.invalid').searchParams.get('organization_id'),String(org));
    const portal=await request('/my-setup',sponsor);assert.equal(portal.status,200);assert.doesNotMatch(await portal.text(),/data-enterprise-portal|ep-top-navigation/,'advertiser portal remains native');
    assert.deepEqual(await financial(),financialBefore,'cross-page navigation does not write customer or financial records');
+  });
+  if(process.env.VIVID_ENTERPRISE_PORTAL==='sandbox-replacement-v1')await t.test('reviewed Campaign Builder opens native programs and every workflow section without demo data',async()=>{
+   const scoped=base+'&location_id='+f.loc;
+   const root='/org-campaign-builder'+scoped;
+   const hrefs=html=>[...new Set([...html.matchAll(/href="([^"#]+)"/g)].map(m=>m[1].replaceAll('&amp;','&')))];
+   for(const name of ['owner-a','manager-a','reader-a','platform','platform-admin']){
+    const r=await request(root,cookies[name]);assert.equal(r.status,200);const html=await r.text();
+    assert.match(html,/data-campaign-builder="review-reference"/);
+    assert.match(html,/Choose from your inventory/);assert.match(html,/school-program-card/);
+    assert.doesNotMatch(html,/Existing campaign briefs|aria-label="Campaign steps"|SJN inventory example|Saint John Neumann|research-truly|localStorage/);
+    for(const href of hrefs(html)){
+     const u=new URL(href,origin);assert.equal(u.searchParams.get('organization_id'),String(f.org));assert.equal(u.searchParams.get('location_id'),String(f.loc));
+     const dest=await request(u.pathname+u.search,cookies[name]);assert.equal(dest.status,200,name+' '+href);
+    }
+    const picker=await request(root+'&program=location-'+f.loc,cookies[name]);assert.equal(picker.status,200);const options=await picker.text();
+    assert.match(options,/Synthetic placement/);assert.match(options,/Existing contracted placement/,'sold inventory remains visible');assert.match(options,/not currently available/);
+    const search=await request(root+'&section=search&inventory_id='+f.inventory,cookies[name]);assert.equal(search.status,200);assert.match(await search.text(),/Your sponsor records/);
+    for(const section of ['outreach','follow-ups','onboarding','active']){
+     const response=await request(root+'&section='+section,cookies[name]);assert.equal(response.status,200);const content=await response.text();assert.match(content,/data-campaign-builder="review-reference"/);
+     for(const href of hrefs(content)){
+      const u=new URL(href,origin);if(!/\/org-(?:contract\/|advertising-request\/|sponsors\/)/.test(u.pathname))continue;
+      const dest=await request(u.pathname+u.search,cookies[name]);assert.equal(dest.status,200,name+' '+section+' '+href);
+     }
+    }
+   }
+   for(const path of ['/org-ai-growth','/org-ai-growth/app','/org-campaign-builder-requests']){
+    const response=await request(path+scoped,cookies['owner-a']);assert.equal(response.status,303);assert.equal(response.headers.get('location'),'/org-campaign-builder'+scoped);
+    assert.equal((await request(path+scoped,sponsor)).status,403);
+   }
+   assert.equal((await request(root+'&section=not-a-section',cookies['owner-a'])).status,400);
+   assert.equal((await request(root+'&program=location-'+f.hiddenLoc,cookies['manager-a'])).status,404);
+   assert.equal((await request(root+'&program=location-'+f.foreignLoc,cookies['owner-a'])).status,404);
+   assert.deepEqual(await financial(),financialBefore,'opening builder sections preserves customer and financial records');
+   const dir=process.env.VIVID_SCREENSHOT_DIR;if(dir){require('node:fs').mkdirSync(dir,{recursive:true});require('node:fs').writeFileSync(path.join(dir,'campaign-builder.html'),await(await request(root,cookies['owner-a'])).text());}
   });
   await t.test('platform admins can select either organization without a school membership',async()=>{
    for(const name of ['platform','platform-admin'])for(const org of [f.org,f.foreignOrg])for(const route of ['/org-organization/'+org,'/org-campaign-builder','/org-sponsors','/org-sales-reps','/org-revenue-pipeline']){

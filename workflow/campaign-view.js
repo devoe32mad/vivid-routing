@@ -5,7 +5,7 @@ const price=p=>p==null?'Contact for pricing':money(p);
 const field=(name,label,value,type='text',extra='')=>`<label>${h(label)}<input name="${name}" type="${type}" value="${h(value??'')}" ${extra}></label>`;
 const card=(title,details,href,cta)=>`<a class="wf-card" href="${h(href)}"><h3>${h(title)}</h3><p>${h(details)}</p><span>${h(cta)} →</span></a>`;
 const steps=n=>`<nav aria-label="Campaign steps" class="wf-grid">${['Choose inventory','Choose sponsor','Prepare outreach','Review & save'].map((t,k)=>`<span class="wf-card" ${k+1===n?'aria-current="step"':''}>${k+1}. ${h(t)}</span>`).join('')}</nav>`;
-function list(s,d,query){const selected=query.inventory_id?d.inventory.find(i=>String(i.id)===String(query.inventory_id)):null;
+function list(s,d,query){if(require('../enterprise/campaign-builder').enabled())return require('../enterprise/campaign-builder').list(s,d,query);const selected=query.inventory_id?d.inventory.find(i=>String(i.id)===String(query.inventory_id)):null;
  let b=`<p class="wf-nav"><a href="${h(url(s,'/org-sponsors'))}">Sponsors & Pipeline →</a><a href="${h(url(s,'/org-campaign-builder-requests'))}">Existing campaign briefs →</a></p>`+steps(selected?2:1);
  const plans=d.plans.map(p=>{const i=d.inventory.find(x=>x.id===p.inventory_id),a=d.advertisers.find(x=>x.id===p.advertiser_id);return card(a?.name||'Sponsor',`${i?.title||'Placement'} · ${p.status}`,url(s,'/org-campaign-plans/'+p.id),'Resume plan');}).join('');
  if(plans)b+=`<section><h2>Saved plans</h2><div class="wf-grid">${plans}</div></section>`;
@@ -24,6 +24,6 @@ function editor(s,d,i,a,p,csrf,canPrice,{error='',activity=[],saved=false,assist
  if(assistance)b+=`<div id="draft-assistance">${assistance}</div>`;
  if(activity.length)b+=`<section class="wf-panel"><h2>Plan history</h2><ul>${activity.map(x=>`<li>${h(x.action)} · Version ${x.version} · ${h(x.actor_name)} · ${h(new Date(x.created_at).toISOString().slice(0,16).replace('T',' '))} UTC</li>`).join('')}</ul></section>`;
  b+=`<script>(()=>{const estimate=${estimate.toString()};const f=document.querySelector('form[method=post]');if(!f)return;const names=['quoted_price','pricing_unit','term_length','term_unit'];for(const name of names)f.elements[name].addEventListener('input',()=>{const result=estimate(...names.map(n=>f.elements[n].value));if(result!==null)f.elements.estimated_total.value=result;});})();</script>`;
- return page(s,'Campaign Builder',b);
+ return require('../enterprise/campaign-builder').enabled()?require('../enterprise/campaign-builder').plan(s,d,i,a,p,b):page(s,'Campaign Builder',b);
 }
 module.exports={list,editor};

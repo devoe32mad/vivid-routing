@@ -6,7 +6,7 @@ Status as of December 8, 2026: the first shared-layout checkpoint was rejected b
 
 Replace the enterprise experience with the reviewed sandbox as one coherent portal, in a separate staging app/database before production review. Keep the original advertiser portal, customer invitation/password/login paths, email record links, organization/location roles, sales responsibilities, existing revenue pipeline and live records. Do not import sandbox businesses, schools or synthetic activity. Artwork changes and new Performance Insights work are deferred.
 
-Latest direction: **Build My Campaign is parked**. No campaign editing, generation or sending behavior is changed in this increment. Its existing navigation destination is made consistent with the rest of the enterprise workspace.
+Earlier direction parked new Build My Campaign functionality. Mike subsequently rejected the interim Campaign Builder and requested the approved sandbox workspace; that explicit correction is now in scope. He confirmed the other screens look okay, so their layouts remain unchanged.
 
 - Branch: `integration/enterprise-sandbox-replacement-20261208`
 - Base: `1326228e03afa4b331cd22f116dc48e4b0be81b7`
@@ -84,3 +84,45 @@ Deployment evidence: code `001e699c92ba66d88c48bf455f7b1fad4817628c`, tree `6569
 2. Review the shared layout in a browser and reconcile the remaining page-level sandbox workflows. Shared navigation does not by itself mean every reviewed sandbox screen has been migrated.
 3. Finish end-to-end enterprise invitation/new-customer acceptance and verify all required actions within the common workspace. Build My Campaign and artwork remain parked.
 4. Deploy only to isolated acceptance, verify its review entry and original advertiser handoff, and provide a working review URL. Production promotion follows review of the complete replacement.
+
+
+## Campaign Builder correction — December 8
+
+The reference enterprise navigation opens `/org-ai-growth`, which serves the
+supporter-growth sponsor workspace. The four-step `/org-campaign-builder` view was
+an interim native implementation and did not match that source.
+
+Prepared the scoped native adapter in `enterprise/campaign-builder/`:
+
+- Retained the reference stylesheet unchanged and adapted its workspace, program
+  cards, placement cards, sponsor cards, match/email tabs and workflow lists.
+- Six workflow destinations: Choose inventory, Search sponsors, Prepare outreach,
+  Replies & follow-ups, Sponsor onboarding, Active sponsors.
+- Program/location cards use native permitted inventory, including unavailable
+  placements with their actual status. Zero prices stay zero; missing prices stay
+  unconfirmed. No SJN fixture businesses or browser-local simulation is loaded.
+- Email forms, pricing and responsibility checks, optimistic saving, provider
+  provenance and optional CRM behavior retain the existing native implementation.
+- Old `/org-ai-growth` and `/org-campaign-builder-requests` entry links now redirect
+  to this workspace only when the replacement flag is on.
+- Native contract links exposed a missing `sponsorship_fulfillment` table in the
+  synthetic bootstrap. It now creates the existing module's schema only; it never
+  runs that module's HFHS fixture seeder.
+- Private deployment readiness now checks the Campaign Builder marker and content
+  for owner, location manager and read-only sessions, as well as the Overview.
+
+Validation: 20 checks pass with the replacement enabled using production source
+composition (native roles, Campaign Builder links, plan/discovery workflow and
+invitation/advertiser handoff). 15 pass with the flag off. All six workflow
+sections and their record links were opened through actual HTTP handlers for
+five roles. Cross-organization and restricted-location access is rejected.
+Native financial/customer records remain unchanged by navigation. Mail was
+captured locally; no actual invitation was sent. This is automated HTTP/source
+validation, not a pixel-level browser acceptance review.
+
+Remaining boundary: this is the native adapter of the reviewed workspace, not a
+wholesale installation of the SJN simulation. Native plans currently represent
+one placement; AI search/drafting depend on configured providers, and sending and
+autopilot remain disabled. Multi-opportunity packages, revenue planning and grants
+from the pilot are not claimed as migrated by this correction. Other enterprise
+pages and the advertiser portal are unchanged.
