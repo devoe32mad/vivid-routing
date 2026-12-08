@@ -1,6 +1,6 @@
 # Enterprise portal replacement
 
-Status as of December 8, 2026: the first shared-layout checkpoint was rejected because it did not match the requested Overview. The reference Overview correction is prepared for private acceptance; the complete replacement is not deployed to production.
+Status as of December 8, 2026: the first shared-layout checkpoint was rejected because it did not match the requested Overview. The reference Overview correction is deployed for private acceptance; the complete replacement is not deployed to production.
 
 ## Scope agreed with Mike
 
@@ -75,6 +75,8 @@ Restoring the native Overview exposed two inherited button failures during HTTP 
 Validation: **14 passing checks** with the replacement flag, including every Overview link for organization owner, manager, reader, platform super admin and platform admin; preserved native reports; exact record links; hidden/foreign/anonymous denials; all three deployed-entry role simulations; and the unchanged advertiser email/password/QR/report journey with captured mail. **10 checks pass with the flag off**. Earlier in this increment, Excel summary/PDF parity and sponsor handoff checks also passed. No production data, advertiser UI, email settings or campaign-building behavior is changed. The deployed readiness check now requires the reference top navigation, Today’s work and Sponsor work, in addition to persisted sign-in/refresh success.
 
 Visual limitation: HTML was captured from the actual native HTTP response for comparison, but browser screenshot rendering was unavailable (local Chromium missing; the cloud browser could not reach the local preview). The supplied screenshot and source structure are the reference; authenticated visual acceptance of the deployed correction remains open. This does not establish completion of the whole enterprise migration.
+
+Deployment evidence: code `001e699c92ba66d88c48bf455f7b1fad4817628c`, tree `65698cc97c435e145ce77ed3eebdd0ee87512a60` (identical to the tested local tree), deployment `47dda11b-b958-4a11-a613-b8401af01799` reached **SUCCESS** on December 8, 2026 at **1:44 PM Eastern**. The deployed verification confirmed owner, manager and reader each opened and refreshed the reference-structured Overview with HTTP 200 before health passed. Patch `5decfe0a-b40a-45e0-9122-024509a84ffe` changed only the private acceptance app's commit pin. Production was re-read and remains at `27ebb7e315beebd13e60f99be56659d1cc0caef2` with no staged changes. The review URL and private access policy remain unchanged.
 
 ## Still required for the full replacement
 
