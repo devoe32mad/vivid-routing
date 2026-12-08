@@ -61,6 +61,21 @@ test('normal marketplace bootstrap starts app without opening seed database conn
   assert.notEqual(requireMock.cache.express.exports,express);
 });
 
+test('asset bootstrap can be imported without startup and can start with an empty Express cache', () => {
+  const calls=[],mod={exports:{}},express=()=>{};
+  const load=name=>{
+    if(name==='path')return require('path');
+    if(name==='pg')return {Pool:class{constructor(){assert.fail('No database at import');}}};
+    if(name==='express'){load.cache.express={exports:express};return express;}
+    if(name==='./server'){calls.push(name);return {};}
+    assert.fail('Unexpected import '+name);
+  };
+  load.resolve=name=>name;load.cache={};load.main={};
+  vm.runInNewContext(fs.readFileSync(path.join(root,'asset-bootstrap.js'),'utf8'),{require:load,module:mod,__dirname:root});
+  assert.deepEqual(calls,[]);assert.deepEqual(load.cache,{});
+  mod.exports.start();assert.deepEqual(calls,['./server']);assert.notEqual(load.cache.express.exports,express);
+});
+
 test('startup retains code installers and excludes optional data jobs', () => {
   const {scripts}=require('../package.json');
   for(const name of ['sjn-marketplace-polish','mca-marketplace-images','seed-jim-evaluation']) {

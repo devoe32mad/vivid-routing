@@ -164,7 +164,8 @@ Object.assign(createAppWithAssets, createExpressApp);
 return createAppWithAssets;
 }
 function start() {
-  require.cache[require.resolve("express")].exports = wrapExpress(require("express"));
+  const express = require("express");
+  require.cache[require.resolve("express")].exports = wrapExpress(express);
   return require("./server");
 }
 if (require.main === module) start();
