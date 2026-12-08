@@ -10,6 +10,12 @@ async function access(req,q){
  // Never treat a partially verified demo session as a normal authenticated account.
  if(!demo&&(req.session?.ccpsReview||req.session?.hfhsReview||req.session?.rubberWorldReview))throw store.fail('Demo access denied.',403);
  const platform=['admin','super_admin'].includes(req.session?.user?.role);
+ if(platform&&!demo){
+  const actor=Number(req.session.user.id);
+  if(!Number.isSafeInteger(actor)||actor<1)throw store.fail('Your account does not have active platform access.',403);
+  const current=(await q("SELECT id FROM users WHERE id=$1 AND role IN ('admin','super_admin') AND COALESCE(account_status,'active')='active'",[actor])).rows[0];
+  if(!current)throw store.fail('Your account does not have active platform access.',403);
+ }
  let org=demo==='ccps'?13:demo==='hfhs'?39:demo==='rw'?Number(req.session.rubberWorldReview.org):platform?Number(req.query.organization_id||req.body?.organization_id||req.path?.match(/^\/org-organization\/(\d+)$/)?.[1]||req.session.orgUser?.organization_id):Number(req.session?.orgUser?.organization_id);
  if(!Number.isSafeInteger(org)||org<=0)throw store.fail('Sign in to your organization to continue.',403);
  for(const v of [req.query.organization_id,req.body?.organization_id])if(v&&Number(v)!==org)throw store.fail('Organization access denied.',403);

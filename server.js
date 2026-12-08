@@ -38080,8 +38080,12 @@ app.get(
     try {
   let organizationId = null;
 
-const isSuperAdmin =
-  req.session.user?.role === "super_admin";
+const verifiedReview = req.ccpsReviewVerified || req.hfhsReviewVerified || req.rubberWorldReviewVerified;
+const isSuperAdmin = verifiedReview
+  ? req.session.user?.role === "super_admin"
+  : ["super_admin", "admin"].includes(req.session.user?.role)
+    ? (await require("./workflow/access").access(req, q)).isPlatformAdmin
+    : false;
 
 if (isSuperAdmin) {
   organizationId = Number(
@@ -38389,6 +38393,7 @@ if (!canAccessAdministration) {
       
       );
     } catch (err) {
+      if (err.status) return res.status(err.status).send(escapeHtml(err.message));
       console.error(
         "ORGANIZATION OPERATIONS ERROR:",
         err
@@ -58360,6 +58365,9 @@ const locationPipelineCards =
       );
 
     } catch (err) {
+      if (err.message === "Valid organization is required.") {
+        return res.status(403).send("Sign in to your organization to continue.");
+      }
       console.error(
         "ORGANIZATION REVENUE PIPELINE ERROR:",
         err

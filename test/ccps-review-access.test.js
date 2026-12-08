@@ -2,7 +2,10 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),crypto=require('node:crypto'),Module=require('node:module');
 const filename=require.resolve('../ccps-review-access');
 const token='test-only-review-token',hash=crypto.createHash('sha256').update(token).digest('hex');
-const m=new Module(filename,module);m.filename=filename;m.paths=module.paths;m._compile(fs.readFileSync(filename,'utf8').replace(/const TOKEN_HASH='[^']+'/,`const TOKEN_HASH='${hash}'`),filename);const review=m.exports;
+// Exercise the original, time-limited review window without extending any live
+// invitation. The real module still rejects the expired October review link.
+const clock="const Date=class extends global.Date {constructor(...args){super(...(args.length?args:['2026-10-13T12:00:00Z']));}static now(){return global.Date.parse('2026-10-13T12:00:00Z');}};\n";
+const m=new Module(filename,module);m.filename=filename;m.paths=module.paths;m._compile(clock+fs.readFileSync(filename,'utf8').replace(/const TOKEN_HASH='[^']+'/,`const TOKEN_HASH='${hash}'`),filename);const review=m.exports;
 const response=()=>({code:200,headers:{},setHeader(k,v){this.headers[k]=v},status(n){this.code=n;return this},send(s){this.body=s;return this},redirect(s){this.location=s;return this}});
 function fixture(){
  let enter,guard;review.register({get:(_p,h)=>enter=h,use:h=>guard=h},{q:async(sql,p)=>{
