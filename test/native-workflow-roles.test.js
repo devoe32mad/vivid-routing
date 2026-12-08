@@ -67,7 +67,13 @@ test('native workflow keeps organization roles, plan ownership and linked report
     const links=[...nav.matchAll(/href="([^"]+)"/g)].map(m=>new URL(m[1].replaceAll('&amp;','&'),'https://example.invalid'));
     for(const route of original)assert.ok(links.some(u=>u.pathname===route),name+' retains '+route);
     for(const u of links){assert.deepEqual(u.searchParams.getAll('organization_id'),[String(f.org)]);assert.deepEqual(u.searchParams.getAll('location_id'),[String(f.loc)]);}
-    assert.equal(html.includes('Back to Enterprise Customers'),name.startsWith('platform'));
+    assert.equal(html.includes('Back to Enterprise Customers'),name==='platform');
+    assert.equal(html.includes('Back to Platform Admin'),name==='platform-admin');
+    if(name.startsWith('platform')){
+     let home=await request(name==='platform'?'/org-organizations':'/admin',cookies[name]);
+     if(home.status===302){assert.equal(name,'platform-admin');assert.equal(home.headers.get('location'),'/my-setup');home=await request('/my-setup',cookies[name]);}
+     assert.equal(home.status,200,name+' platform return');assert.doesNotMatch(await home.text(),/Access denied|Internal Server Error/);
+    }
     assert.equal(links.some(u=>u.pathname==='/org-operations'),name!=='manager-a');
     if(name==='manager-a')continue;
     for(const u of links){const r=await request(u.pathname+u.search,cookies[name]);if(r.status!==200)problems.push(name+' '+u.pathname+' '+r.status+' '+(await r.text()).slice(0,160));}
