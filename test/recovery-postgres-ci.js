@@ -7,7 +7,8 @@ async function main(){
  assert.equal(env.SOURCE_EXPECTED_HOST,'source');assert.equal(env.TARGET_EXPECTED_HOST,'target');
  const config=recovery.configuration(env);
  const writer=new Pool({...config.source.pool,options:'-c timezone=UTC'});
- const adapter={query:(s,p)=>writer.query(s,p),exec:async s=>{const r=await writer.query(s);return Array.isArray(r)?r:[r];},close:async()=>{}};
+ const client=await writer.connect();
+ const adapter={query:(s,p)=>client.query(s,p),exec:async s=>{const r=await client.query(s);return Array.isArray(r)?r:[r];},close:async()=>{}};
  try{
   const f=await fixture(adapter);await f.query('DROP TABLE vivid_staging_schema_migrations');
   let concurrent=false;
@@ -24,6 +25,6 @@ async function main(){
   // A successful copy becomes occupied. A second run must refuse, not overwrite it.
   await assert.rejects(recovery.run(env),/preflight/);
   console.log('PostgreSQL 18 logical restore, concurrent snapshot, migration, rerun refusal: passed');
- }finally{await writer.end();}
+ }finally{client.release(true);await writer.end();}
 }
 main().catch(e=>{console.error(e.stack);process.exitCode=1;});
