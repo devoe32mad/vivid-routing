@@ -21,6 +21,6 @@ async function access(req,q,explicitOrg){
  const locations=(await q(`SELECT s.id,s.name FROM spaces s WHERE s.organization_id=$1 AND NOT COALESCE(s.is_archived,false) AND ($2::boolean OR EXISTS(SELECT 1 FROM location_users l WHERE l.organization_id=s.organization_id AND l.space_id=s.id AND l.user_id=$3 AND COALESCE(l.is_active,true))) ORDER BY s.name,s.id`,[org,wide,actor])).rows;
  const allowed=locations.map(l=>Number(l.id)),selected=req.query.location_id?id(req.query.location_id):null;
  if(selected&&!allowed.includes(selected))throw fail('Location access denied.');
- return {organizationId:org,organizationName:organization.name,actor,role,hasOrganizationWideAccess:wide,canEdit:wide||role==='location_manager',canManage:wide,allowedLocationIds:allowed,locationIds:selected?[selected]:allowed,selectedLocationId:selected,locations,dataset:'live'};
+ return {organizationId:org,organizationName:organization.name,actor,role,isPlatformAdmin:platform,hasOrganizationWideAccess:wide,canEdit:wide||role==='location_manager',canManage:wide,allowedLocationIds:allowed,locationIds:selected?[selected]:allowed,selectedLocationId:selected,locations,dataset:'live'};
 }
 module.exports={access,fail,id};

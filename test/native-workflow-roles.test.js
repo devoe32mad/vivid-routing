@@ -58,6 +58,27 @@ test('native workflow keeps organization roles, plan ownership and linked report
   const reportTables=html=>[...html.matchAll(/<table\b[^>]*>[\s\S]*?<\/table>/g)].map(m=>m[0]);
   const repTablesBefore=reportTables(await(await request('/org-sales-reps'+base,cookies['owner-a'])).text());
   assert.ok(repTablesBefore.length);assert.match(repTablesBefore.join(''),/2,500/);
+  await t.test('enterprise navigation retains original controls, scoped destinations and platform return',async()=>{
+   const original=['/org-locations','/org-advertisers','/org-marketplace','/org-advertising-requests','/org-contracts','/org-renewals','/org-revenue-pipeline','/org-performance','/org-export','/org-help'];
+   const problems=[];
+   for(const name of ['platform','platform-admin','owner-a','manager-a']){
+    const html=await(await request('/org-organization/'+f.org+base+'&location_id='+f.loc,cookies[name])).text();
+    const nav=html.match(/<nav class="wf-enterprise-nav"[\s\S]*?<\/nav>/)?.[0];assert.ok(nav,name+' enterprise navigation');
+    const links=[...nav.matchAll(/href="([^"]+)"/g)].map(m=>new URL(m[1].replaceAll('&amp;','&'),'https://example.invalid'));
+    for(const route of original)assert.ok(links.some(u=>u.pathname===route),name+' retains '+route);
+    for(const u of links){assert.deepEqual(u.searchParams.getAll('organization_id'),[String(f.org)]);assert.deepEqual(u.searchParams.getAll('location_id'),[String(f.loc)]);}
+    assert.equal(html.includes('Back to Enterprise Customers'),name.startsWith('platform'));
+    assert.equal(links.some(u=>u.pathname==='/org-operations'),name!=='manager-a');
+    if(name==='manager-a')continue;
+    for(const u of links){const r=await request(u.pathname+u.search,cookies[name]);if(r.status!==200)problems.push(name+' '+u.pathname+' '+r.status+' '+(await r.text()).slice(0,160));}
+   }
+   assert.deepEqual(problems,[]);
+   const reader=await(await request('/org-organization/'+f.org+base,cookies['reader-a'])).text();
+   assert.doesNotMatch(reader,/\+ Add Sponsorship|href="\/org-operations\?/);
+   const builder=await(await request('/org-campaign-builder'+base,cookies['owner-a'])).text();
+   assert.match(builder,/aria-label="Enterprise navigation"/);
+   assert.deepEqual(await financial(),financialBefore,'Navigation does not change contracts, events, QR or responsibility');
+  });
   await t.test('platform admins can select either organization without a school membership',async()=>{
    for(const name of ['platform','platform-admin'])for(const org of [f.org,f.foreignOrg])for(const route of ['/org-organization/'+org,'/org-campaign-builder','/org-sponsors','/org-sales-reps','/org-revenue-pipeline']){
     const r=await request(route+'?organization_id='+org,cookies[name]);assert.equal(r.status,200,name+' '+route);assert.doesNotMatch(await r.text(),/does not have active access|Access denied|Internal Server Error/);
@@ -132,10 +153,10 @@ test('native workflow keeps organization roles, plan ownership and linked report
    const repPage=await request('/org-sales-reps'+base,cookies.platform);
    const fields=hidden(await repPage.text());
    await q("UPDATE users SET account_status='inactive' WHERE id=$1",[f.users.platform]);
-   for(const route of ['/org-campaign-builder','/org-sponsors','/org-sales-reps','/org-revenue-pipeline'])assert.equal((await request(route+base,cookies.platform)).status,403,route+' must recheck active platform access');
+   for(const route of ['/org-campaign-builder','/org-sponsors','/org-sales-reps','/org-revenue-pipeline','/org-operations'])assert.equal((await request(route+base,cookies.platform)).status,403,route+' must recheck active platform access');
    assert.equal((await request('/org-sales-reps/reps'+base,cookies.platform,{...fields,name:'Must not be created'})).status,403);
    await q("UPDATE users SET account_status='active',role='organization_user' WHERE id=$1",[f.users.platform]);
-   for(const route of ['/org-campaign-builder','/org-sponsors','/org-sales-reps','/org-revenue-pipeline'])assert.equal((await request(route+base,cookies.platform)).status,403,route+' must reject a demoted platform session');
+   for(const route of ['/org-campaign-builder','/org-sponsors','/org-sales-reps','/org-revenue-pipeline','/org-operations'])assert.equal((await request(route+base,cookies.platform)).status,403,route+' must reject a demoted platform session');
    assert.equal((await request('/org-sales-reps/reps'+base,cookies.platform,{...fields,name:'Must not be created'})).status,403);
    assert.equal((await q("SELECT count(*)::int n FROM organization_sales_reps WHERE name='Must not be created'")).rows[0].n,0);
    await q("UPDATE users SET role='super_admin' WHERE id=$1",[f.users.platform]);
