@@ -49,11 +49,13 @@ test('normal marketplace bootstrap starts app without opening seed database conn
     if(name==='pg') return {Pool:class {constructor(){throw Error('seed database must not be used');}}};
     if(name==='express') return express;
     calls.push(name);
+    if(name==='./asset-bootstrap') return {start(){}};
   };
+  const mod={exports:{}};requireMock.main=mod;
   requireMock.resolve = name=>name;
   requireMock.cache = {express:{exports:express}};
   vm.runInNewContext(fs.readFileSync(path.join(root,'mca-marketplace-concept.js'),'utf8'), {
-    require:requireMock, process:{env:{DATABASE_URL:'test'},argv:[]}, console
+    require:requireMock, module:mod, process:{env:{DATABASE_URL:'test'},argv:[]}, console
   });
   assert.deepEqual(calls,['./asset-bootstrap']);
   assert.notEqual(requireMock.cache.express.exports,express);

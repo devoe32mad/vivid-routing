@@ -1,6 +1,8 @@
 # Sandbox workflow migration into Vivid
 
-Updated December 3, 2026
+Updated December 8, 2026
+
+December 8 release preparation: the production-specific command and separate transactional migration ledger are implemented and locally tested. They preserve native renewal processing and omit startup data jobs. No production change is deployed. The isolated live-data recovery/reconciliation rehearsal and integration configuration remain open; see `production-workflow-release.md` for current evidence and limits.
 
 Status: Overview, Sponsors & Pipeline, scoped Campaign Builder and native advertiser handoff are integrated in private synthetic staging. The current staging application is pinned to `10070af82f819de9173fba74d27c4819897cc2d9`; role verification is in `workflow-role-acceptance.md`. The authorized read-only live database audit and manual backup are complete, and the earlier synthetic backup restore passed. No production application changes, business-data imports or live permission changes have been made. The production backup still needs an isolated restore test.
 

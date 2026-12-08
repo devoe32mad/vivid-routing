@@ -30,7 +30,7 @@ Before/after equality is intended for an isolated migration rehearsal or a contr
 
 Validation: `node --test test/feature-migration-preservation.test.js test/migration-audit.test.js` — 12 passing checks.
 
-These tests validate the feature DDL and comparison logic against the composed native test schema. The current schema modules still use the staging migration ledger. A production migration runner and startup composition must be reviewed separately, including legacy initialization that can seed demos or update existing rows. Do not deploy `staging/start.js`, `staging/invitation-start.js`, fixture loaders, test-account routes or sample discovery providers to production.
+These tests validate the feature DDL and comparison logic against the composed native test schema. The staging schema modules retain their staging ledger. On December 8 a separate production migration runner and source-only startup composition were prepared and tested locally; see `production-workflow-release.md`. They are not yet deployed. Do not deploy `staging/start.js`, `staging/invitation-start.js`, fixture loaders, test-account routes or sample discovery providers to production.
 
 ## Production checkpoint
 

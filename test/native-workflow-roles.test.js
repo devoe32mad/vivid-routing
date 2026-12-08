@@ -30,12 +30,17 @@ test('native workflow keeps organization roles, plan ownership and linked report
   await q("INSERT INTO contracts(organization_id,advertiser_id,location_id,opportunity_id,contract_name,total_contract_value,status,start_date,end_date) VALUES($1,$2,$3,$4,'Existing synthetic contract',2500,'Active','2026-12-01','2027-11-30')",[f.org,f.sponsorIds[0],f.loc,existingInventory]);
   const filename=path.join(root,'.native-workflow-roles.cjs'),native=new Module(filename,module);native.filename=filename;native.paths=Module._nodeModulePaths(root);
   native.require=name=>name==='pg'?{Pool:LocalPool}:name==='connect-pg-simple'?()=>TrackedStore:load(name);
-  native._compile(prepared.source,filename);
+  native._compile(require('./helpers/runtime-source')(prepared,root),filename);
   server=await new Promise(resolve=>{const s=native.exports.app.listen(0,'127.0.0.1',()=>resolve(s));});
   const origin='http://127.0.0.1:'+server.address().port;
   const request=async(route,cookie,body)=>{const r=await fetch(origin+route,{method:body?'POST':'GET',redirect:'manual',headers:{'x-forwarded-proto':'https',...(cookie?{cookie}:{}),...(body?{'content-type':'application/x-www-form-urlencoded'}:{})},...(body?{body:new URLSearchParams(body)}:{})});await r.clone().arrayBuffer();return r;};
   const login=async(name,org)=>{const r=await request(org?'/org-login':'/login','',{email:name+'@staging.example.invalid',password,...(org?{organization_id:org}:{})});assert.equal(r.status,302,'native login: '+name);return r.headers.getSetCookie().map(c=>c.split(';')[0]).join('; ');};
   const cookies={};for(const n of ['platform','platform-admin'])cookies[n]=await login(n);for(const n of ['owner-a','org-admin','district-admin','manager-a','reader-a'])cookies[n]=await login(n,f.org);
+  if(process.env.NATIVE_TEST_COMPOSITION==='production'){
+   const health=await request('/_workflow/health');assert.equal(health.status,200);assert.deepEqual(await health.json(),{ready:true});
+   const discovery=await request('/org-sponsor-discovery?organization_id='+f.org+'&inventory_id='+f.inventory,cookies['owner-a']);
+   assert.equal(discovery.status,200);assert.match(await discovery.text(),/Company search is not connected/);
+  }
   const secondMembership=await login('manager-a',f.foreignOrg),sponsor=await login('sponsor-a');
   const base='?organization_id='+f.org,detail='/org-sponsors/'+f.sponsorIds[0]+base;
   const hidden=html=>Object.fromEntries([...html.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)"/g)].map(m=>[m[1],m[2]]));

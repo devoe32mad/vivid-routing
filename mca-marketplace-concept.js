@@ -327,9 +327,7 @@ async function seedMasonConcept() {
   }
 }
 
-function installConceptProtection() {
-  const createExpressApp = express;
-
+function wrapExpress(createExpressApp) {
   function createAppWithMasonConcept(...args) {
     const app = createExpressApp(...args);
 
@@ -387,9 +385,7 @@ function installConceptProtection() {
 
   Object.assign(createAppWithMasonConcept, createExpressApp);
 
-  require.cache[
-    require.resolve("express")
-  ].exports = createAppWithMasonConcept;
+  return createAppWithMasonConcept;
 }
 
 async function start() {
@@ -401,11 +397,12 @@ async function start() {
     await seedMasonConcept();
     return;
   }
-  installConceptProtection();
-  require("./asset-bootstrap");
+  require.cache[require.resolve("express")].exports = wrapExpress(express);
+  require("./asset-bootstrap").start();
 }
 
-start().catch(error => {
+if (require.main === module) start().catch(error => {
   console.error("MCA MARKETPLACE CONCEPT ERROR:", error);
   process.exitCode = 1;
 });
+module.exports = {wrapExpress};

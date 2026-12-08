@@ -1,0 +1,23 @@
+name: Native Workflow Release Checks
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  native-workflow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+      - name: Transactional migration and protected native records
+        run: node --test test/workflow-release.test.js test/feature-migration-preservation.test.js test/migration-audit.test.js
+      - name: Production composition with native logins, roles and advertiser setup
+        run: node --test test/native-workflow-roles.test.js test/native-sponsor-handoff.test.js
+        env:
+          NATIVE_TEST_COMPOSITION: production
+      - name: Existing staging and startup regressions
+        run: node --test test/native-workflow-roles.test.js test/native-sponsor-handoff.test.js test/database-outage.test.js

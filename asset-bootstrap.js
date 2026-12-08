@@ -1,9 +1,7 @@
 const path = require("path");
-const express = require("express");
 const { Pool } = require("pg");
 
-const createExpressApp = express;
-
+function wrapExpress(createExpressApp) {
 function createAppWithAssets(...args) {
   const app = createExpressApp(...args);
 
@@ -163,9 +161,11 @@ function createAppWithAssets(...args) {
 }
 
 Object.assign(createAppWithAssets, createExpressApp);
-
-require.cache[
-  require.resolve("express")
-].exports = createAppWithAssets;
-
-require("./server");
+return createAppWithAssets;
+}
+function start() {
+  require.cache[require.resolve("express")].exports = wrapExpress(require("express"));
+  return require("./server");
+}
+if (require.main === module) start();
+module.exports = {wrapExpress, start};

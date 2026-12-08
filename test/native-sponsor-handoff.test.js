@@ -24,7 +24,7 @@ test('native sponsor approval email, password setup and original portal preserve
   await query('UPDATE organization_advertising_requests SET created_advertiser_id=$1 WHERE id=$2',[f.sponsorIds[1],f.request]);
   const filename=path.join(root,'.native-handoff-test.cjs'),native=new Module(filename,module);native.filename=filename;native.paths=Module._nodeModulePaths(root);
   native.require=name=>name==='pg'?{Pool:LocalPool}:name==='connect-pg-simple'?()=>TrackedStore:name==='resend'?{Resend:CapturedMail}:load(name);
-  native._compile(prepared.source,filename);
+  native._compile(require('./helpers/runtime-source')(prepared,root),filename);
   server=await new Promise(resolve=>{const s=native.exports.app.listen(0,'127.0.0.1',()=>resolve(s));});
   const origin='http://127.0.0.1:'+server.address().port;
   const cookies=r=>r.headers.getSetCookie().map(c=>c.split(';')[0]).join('; ');
