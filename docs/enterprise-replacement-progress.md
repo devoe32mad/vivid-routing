@@ -92,7 +92,7 @@ The reference enterprise navigation opens `/org-ai-growth`, which serves the
 supporter-growth sponsor workspace. The four-step `/org-campaign-builder` view was
 an interim native implementation and did not match that source.
 
-Prepared the scoped native adapter in `enterprise/campaign-builder/`:
+Deployed the scoped native adapter in `enterprise/campaign-builder/` for private acceptance:
 
 - Retained the reference stylesheet unchanged and adapted its workspace, program
   cards, placement cards, sponsor cards, match/email tabs and workflow lists.
@@ -126,3 +126,13 @@ one placement; AI search/drafting depend on configured providers, and sending an
 autopilot remain disabled. Multi-opportunity packages, revenue planning and grants
 from the pilot are not claimed as migrated by this correction. Other enterprise
 pages and the advertiser portal are unchanged.
+
+
+Private acceptance deployment `eb0d9ce3-5a56-4886-b383-e781f3e40c85` succeeded
+December 8 at 2:02 PM Eastern, pinned to code
+`bb496d6fdd52f492500c4f44924c1fc9f6c103b8` (tree
+`e570a4f072866d1e83350448508ece912d1972ac`). The only staged infrastructure change
+was the private app commit pin. Deployed logs confirm native owner/manager/reader
+sessions each opened and refreshed the reference Overview and opened the reviewed
+Campaign Builder with HTTP 200. Invitation mode remains manual; no invitation
+was resent. Production was not changed.
