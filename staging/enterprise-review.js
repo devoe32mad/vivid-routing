@@ -63,6 +63,7 @@ async function verifyEntry(origin) {
     if(signed.response.status!==303||!/^\/org-organization\/\d+\?organization_id=\d+$/.test(destination||'')||signed.response.headers.getSetCookie().filter(c=>/^connect\.sid=/.test(c)).length!==1)throw Error('Enterprise review session handoff failed.');
     const overview=await request(destination),refresh=await request(destination);
     for(const result of [overview,refresh])if(result.response.status!==200||!result.html.includes('data-enterprise-portal="sandbox-replacement-v1"'))throw Error('Enterprise review session did not survive navigation.');
+    if(!overview.html.includes('data-today-work')||!overview.html.includes('data-sponsor-work')||!overview.html.includes('data-enterprise-navigation="review-reference"')||overview.html.includes('<aside'))throw Error('Enterprise Overview does not match the reference structure.');
     if(overview.html.includes('href="/org-operations?')!==(role==='owner'))throw Error('Enterprise review role scope mismatch.');
     checks.push({role,overview:overview.response.status,refresh:refresh.response.status});
   }

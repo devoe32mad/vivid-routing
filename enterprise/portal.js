@@ -20,27 +20,17 @@ function href(scope, destination, query = {}) {
 }
 
 function items(scope) {
-  const groups = [
-    ['YOUR WORKSPACE', [
-      ['Overview', '/org-organization/' + scope.organizationId],
-      ['Locations', '/org-locations'],
-      ['Advertising Inventory', '/org-marketplace'],
-      ['Sponsors & Pipeline', '/org-sponsors'],
-      ['Campaign Builder', '/org-campaign-builder'],
-      ['Advertising Requests', '/org-advertising-requests'],
-      ['Advertisers', '/org-advertisers']
-    ]],
-    ['RESULTS & TEAM', [
-      ['Contracts', '/org-contracts'], ['Renewals', '/org-renewals'],
-      ['Revenue Pipeline', '/org-revenue-pipeline'], ['Sales Rep Report', '/org-sales-reps'],
-      ['Performance Insights', '/org-performance'], ['Reports', '/org-export']
-    ]]
-  ];
-  groups.push(['WORKSPACE SETTINGS', [
+  // Match the reviewed enterprise Overview navigation, including its order.
+  return [['', [
+    ['Overview', '/org-organization/' + scope.organizationId],
+    ['Locations', '/org-locations'], ['Campaign Builder', '/org-campaign-builder'],
+    ['Advertisers', '/org-advertisers'], ['Advertising Inventory', '/org-marketplace'],
+    ['Sponsors & Pipeline', '/org-sponsors'], ['Contracts', '/org-contracts'],
+    ['Renewals', '/org-renewals'], ['Sales Rep Report', '/org-sales-reps'],
+    ['Performance Insights', '/org-performance'], ['Reports', '/org-export'],
     ...(scope.hasOrganizationWideAccess ? [['Administration', '/org-operations']] : []),
     ['Help', '/org-help']
-  ]]);
-  return groups;
+  ]]];
 }
 
 function activePath(pathname) {
@@ -57,10 +47,10 @@ function activePath(pathname) {
   return pathname;
 }
 
-function sidebar(scope, pathname = '', query = {}) {
+function navigation(scope, pathname = '', query = {}) {
   const active = activePath(pathname);
   const link = (label, destination) => `<a class="wf-nav-button ep-nav-link" href="${h(href(scope,destination,query))}"${active === destination ? ' aria-current="page"' : ''}>${h(label)}</a>`;
-  return `<a class="ep-skip" href="#enterprise-content">Skip to content</a><aside class="ep-sidebar" aria-label="Enterprise workspace"><a class="ep-logo" href="${h(href(scope,'/org-organization/'+scope.organizationId,query))}">vivid<span>.</span></a><p class="ep-organization">${h(scope.organizationName)}</p><p class="ep-role">${h(String(scope.role || '').replaceAll('_',' '))}</p><details class="ep-mobile-nav" open><summary>Workspace menu</summary><nav class="wf-enterprise-nav ep-navigation" aria-label="Enterprise navigation">${items(scope).map(([heading,links])=>`<p class="ep-nav-heading">${h(heading)}</p>${links.map(([label,destination])=>link(label,destination)).join('')}`).join('')}</nav></details><div class="ep-sidebar-bottom">${scope.isPlatformAdmin ? `<a href="${scope.platformRole === 'super_admin' ? '/org-organizations' : '/admin'}">← ${scope.platformRole === 'super_admin' ? 'Back to Enterprise Customers' : 'Back to Platform Admin'}</a>` : ''}<span>Vivid · Enterprise workspace</span></div></aside>`;
+  return `<a class="ep-skip" href="#enterprise-content">Skip to content</a><header class="ep-top-navigation" data-enterprise-navigation="review-reference"><div class="ep-navigation-inner"><p class="ep-organization">${h(scope.organizationName)}</p><p class="ep-portal-label">Organization Portal</p><nav class="wf-enterprise-nav ep-navigation" aria-label="Enterprise navigation">${items(scope).flatMap(([,links])=>links).map(([label,destination])=>link(label,destination)).join('')}</nav>${scope.isPlatformAdmin ? `<p class="ep-platform-return"><a href="${scope.platformRole === 'super_admin' ? '/org-organizations' : '/admin'}">← ${scope.platformRole === 'super_admin' ? 'Back to Enterprise Customers' : 'Back to Platform Admin'}</a></p>` : ''}</div></header>`;
 }
 
 function page(scope, title, body, legacyStyles = '') {
@@ -68,7 +58,7 @@ function page(scope, title, body, legacyStyles = '') {
   const pathname = current?.pathname || items(scope).flatMap(([,links])=>links).find(([label])=>label===title)?.[1] || '';
   const query = current?.query || {};
   const back = title === 'Overview' ? '' : `<a class="ep-back" href="${h(href(scope,'/org-organization/'+scope.organizationId,query))}">← Return to Overview</a>`;
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${h(title)} · Vivid</title>${legacyStyles}<style>${css}</style></head><body class="ep-body" data-enterprise-portal="sandbox-replacement-v1">${sidebar(scope,pathname,query)}<main class="ep-main wf-wrap" id="enterprise-content">${back}<header class="ep-page-heading"><p class="ep-eyebrow">${h(scope.organizationName)}</p><h1>${h(title)}</h1>${title==='Overview'?'<p>Choose your next step. Your inventory, sponsors and team stay connected.</p>':''}</header>${body}</main></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${h(title)} · Vivid</title>${legacyStyles}<style>${css}</style></head><body class="ep-body" data-enterprise-portal="sandbox-replacement-v1">${navigation(scope,pathname,query)}<header class="ep-page-heading"><p class="ep-eyebrow">Vivid Organizations</p><h1>${h(title)}</h1></header><main class="ep-main wf-wrap" id="enterprise-content">${back}${body}</main></body></html>`;
 }
 
 function nativeNavigation() {
@@ -96,10 +86,11 @@ function decorate(html, state) {
   // Native form bodies and links remain intact. Only the shared navigation
   // placeholder and page chrome are replaced; no data/action HTML is rebuilt.
   html = html.split(marker).join('');
+  if(state.overview) html = require('./overview').decorate(html,state);
   html = html.replace(/<body\b([^>]*)>/i, (_match, attributes) => {
     const withoutClass = attributes.replace(/\sclass=(?:"[^"]*"|'[^']*')/i, '');
     const oldClass = attributes.match(/\sclass=(?:"([^"]*)"|'([^']*)')/i);
-    return `<body${withoutClass} class="${h(oldClass?.[1] || oldClass?.[2] || '')} ep-body ep-native" data-enterprise-portal="sandbox-replacement-v1">${sidebar(state.scope,state.pathname,state.query)}<div class="ep-native-content" id="enterprise-content">`;
+    return `<body${withoutClass} class="${h(oldClass?.[1] || oldClass?.[2] || '')} ep-body ep-native" data-enterprise-portal="sandbox-replacement-v1">${navigation(state.scope,state.pathname,state.query)}<div class="ep-native-content" id="enterprise-content">`;
   });
   html = html.replace(/<\/head>/i, `<style>${css}</style></head>`).replace(/<\/body>/i, '</div></body>');
   return html;
@@ -110,10 +101,20 @@ function mount(app, {q}) {
     if (!enabled() || !['GET','POST'].includes(req.method) || !req.path.startsWith('/org-') ||
         ['/org-login','/org-logout','/org-organizations'].includes(req.path)) return next();
     const explicit = req.path.match(/^\/org-organization\/(\d+)$/)?.[1];
+    const locationId = req.path.match(/^\/org-location\/(\d+)$/)?.[1];
     let scope;
-    try { scope = await require('../workflow/access').access(req,q,explicit); }
-    catch { return next(); } // Original route remains responsible for authorization/errors.
-    const state = {scope, pathname: req.path, query: {from:req.query.from,to:req.query.to}};
+    try {
+      scope = await require('../workflow/access').access(req,q,explicit);
+      if(locationId&&!scope.allowedLocationIds.includes(Number(locationId)))throw Object.assign(Error('Location not found in your permitted locations.'),{status:404});
+    } catch(error) {
+      if(explicit||locationId)return res.status(error.status||503).send(h(error.status?error.message:'Unable to check organization access.'));
+      return next(); // Other native routes retain their existing authorization.
+    }
+    const state = {scope, pathname: req.path, query: {from:req.query.from,to:req.query.to,view:req.query.view}};
+    if(explicit && req.method==='GET'){
+      try { state.overview = require('./overview').sections(scope,await require('../workflow/data').load(q,scope),req.query); }
+      catch { return res.status(503).send('Unable to load your organization overview. Please try again.'); }
+    }
     const send = res.send;
     res.send = function(body) {
       if (res.statusCode < 400 && typeof body === 'string') body = decorate(body,state);
@@ -123,4 +124,4 @@ function mount(app, {q}) {
   });
 }
 
-module.exports = {enabled,href,sidebar,page,nativeNavigation,decorate,mount,activePath,setupStep};
+module.exports = {enabled,href,navigation,page,nativeNavigation,decorate,mount,activePath,setupStep};

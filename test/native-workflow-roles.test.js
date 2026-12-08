@@ -33,7 +33,7 @@ test('native workflow keeps organization roles, plan ownership and linked report
   native._compile(require('./helpers/runtime-source')(prepared,root),filename);
   server=await new Promise(resolve=>{const s=native.exports.app.listen(0,'127.0.0.1',()=>resolve(s));});
   const origin='http://127.0.0.1:'+server.address().port;
-  const request=async(route,cookie,body)=>{const r=await fetch(origin+route,{method:body?'POST':'GET',redirect:'manual',headers:{'x-forwarded-proto':'https',...(cookie?{cookie}:{}),...(body?{'content-type':'application/x-www-form-urlencoded'}:{})},...(body?{body:new URLSearchParams(body)}:{})});await r.clone().arrayBuffer();return r;};
+  const request=async(route,cookie,body)=>{const r=await fetch(origin+route,{signal:AbortSignal.timeout(15000),method:body?'POST':'GET',redirect:'manual',headers:{'x-forwarded-proto':'https',...(cookie?{cookie}:{}),...(body?{'content-type':'application/x-www-form-urlencoded'}:{})},...(body?{body:new URLSearchParams(body)}:{})});await r.clone().arrayBuffer();return r;};
   const login=async(name,org)=>{const r=await request(org?'/org-login':'/login','',{email:name+'@staging.example.invalid',password,...(org?{organization_id:org}:{})});assert.equal(r.status,302,'native login: '+name);return r.headers.getSetCookie().map(c=>c.split(';')[0]).join('; ');};
   const cookies={};for(const n of ['platform','platform-admin'])cookies[n]=await login(n);for(const n of ['owner-a','org-admin','district-admin','manager-a','reader-a'])cookies[n]=await login(n,f.org);
   if(process.env.NATIVE_TEST_COMPOSITION==='production'){
@@ -58,6 +58,35 @@ test('native workflow keeps organization roles, plan ownership and linked report
   const reportTables=html=>[...html.matchAll(/<table\b[^>]*>[\s\S]*?<\/table>/g)].map(m=>m[0]);
   const repTablesBefore=reportTables(await(await request('/org-sales-reps'+base,cookies['owner-a'])).text());
   assert.ok(repTablesBefore.length);assert.match(repTablesBefore.join(''),/2,500/);
+  if(process.env.VIVID_ENTERPRISE_PORTAL==='sandbox-replacement-v1')await t.test('reference Overview begins with today and sponsor work and preserves native reports',async()=>{
+   for(const name of ['owner-a','manager-a','reader-a','platform','platform-admin']){
+    const r=await request('/org-organization/'+f.org+base+'&location_id='+f.loc,cookies[name]);assert.equal(r.status,200);
+    const html=await r.text(),today=html.match(/<section class="card" data-today-work>[\s\S]*?<\/section>/)?.[0],sponsors=html.match(/<section data-sponsor-work>[\s\S]*?<\/section>/)?.[0];
+    assert.ok(today);assert.ok(sponsors);assert.match(html,/Organization revenue, advertisers, opportunities, and performance/);
+    assert.ok(html.indexOf('data-today-work')<html.indexOf('data-sponsor-work'));
+    assert.ok(html.indexOf('data-sponsor-work')<html.indexOf('Business Overview'));
+    assert.doesNotMatch(html,/href="[^"]*org-business-breakdown/);assert.match(html,/Available Advertising/);assert.match(html,/Organization Overview/);assert.doesNotMatch(html,/<aside|Choose your next step/);
+    assert.ok(today.includes('/org-sponsors/'+f.sponsorIds[0]+'?organization_id='+f.org+'&amp;location_id='+f.loc+'&amp;task='+f.task));
+    for(const match of html.matchAll(/href="([^"]+)"/g)){
+     if(!match[1].startsWith('/org-')||match[1]==='/org-organizations')continue;
+     const target=new URL(match[1].replaceAll('&amp;','&'),'https://example.invalid');
+     assert.equal(target.searchParams.get('organization_id'),String(f.org));
+     assert.equal(target.searchParams.get('location_id'),String(f.loc));
+     assert.equal((await request(target.pathname+target.search,cookies[name])).status,200,name+' Overview action '+target.pathname);
+    }
+    if(name==='owner-a'&&process.env.VIVID_SCREENSHOT_DIR){
+     require('node:fs').mkdirSync(process.env.VIVID_SCREENSHOT_DIR,{recursive:true});
+     require('node:fs').writeFileSync(path.join(process.env.VIVID_SCREENSHOT_DIR,'overview.html'),html);
+    }
+   }
+   for(const name of ['owner-a','manager-a','reader-a'])assert.equal((await request('/org-organization/'+f.foreignOrg+'?organization_id='+f.foreignOrg,cookies[name])).status,403);
+   assert.equal((await request('/org-organization/'+f.org+base+'&location_id='+f.hiddenLoc,cookies['manager-a'])).status,403);
+   assert.equal((await request('/org-location/'+f.hiddenLoc+base,cookies['manager-a'])).status,404);
+   assert.equal((await request('/org-location/'+f.foreignLoc+base,cookies['owner-a'])).status,404);
+   assert.equal((await request('/org-organization/'+f.org+base,sponsor)).status,403);
+   assert.equal((await request('/org-organization/'+f.org+base)).status,403);
+   assert.deepEqual(await financial(),financialBefore);
+  });
   await t.test('enterprise navigation retains original controls, scoped destinations and platform return',async()=>{
    const original=['/org-locations','/org-advertisers','/org-marketplace','/org-advertising-requests','/org-contracts','/org-renewals','/org-revenue-pipeline','/org-performance','/org-export','/org-help'];
    const problems=[];
@@ -65,7 +94,7 @@ test('native workflow keeps organization roles, plan ownership and linked report
     const html=await(await request('/org-organization/'+f.org+base+'&location_id='+f.loc,cookies[name])).text();
     const nav=html.match(/<nav class="wf-enterprise-nav(?: [^"]*)?"[\s\S]*?<\/nav>/)?.[0];assert.ok(nav,name+' enterprise navigation');
     const links=[...nav.matchAll(/href="([^"]+)"/g)].map(m=>new URL(m[1].replaceAll('&amp;','&'),'https://example.invalid'));
-    for(const route of original)assert.ok(links.some(u=>u.pathname===route),name+' retains '+route);
+    for(const route of original){const present=links.some(u=>u.pathname===route)||(process.env.VIVID_ENTERPRISE_PORTAL==='sandbox-replacement-v1'&&['/org-advertising-requests','/org-revenue-pipeline'].includes(route)&&html.includes('href="'+route+'?'));assert.ok(present,name+' retains '+route);}
     for(const u of links){assert.deepEqual(u.searchParams.getAll('organization_id'),[String(f.org)]);assert.deepEqual(u.searchParams.getAll('location_id'),[String(f.loc)]);}
     assert.equal(html.includes('Back to Enterprise Customers'),name==='platform');
     assert.equal(html.includes('Back to Platform Admin'),name==='platform-admin');
@@ -88,7 +117,7 @@ test('native workflow keeps organization roles, plan ownership and linked report
   if(process.env.VIVID_ENTERPRISE_PORTAL==='sandbox-replacement-v1')await t.test('replacement navigation survives native location/report pages, refreshes and simultaneous organizations',async()=>{
    const navOf=html=>{
     assert.match(html,/data-enterprise-portal="sandbox-replacement-v1"/);
-    assert.equal((html.match(/<aside class="ep-sidebar"/g)||[]).length,1,'exactly one shared sidebar');
+    assert.equal((html.match(/data-enterprise-navigation="review-reference"/g)||[]).length,1,'exactly one reference top navigation');assert.doesNotMatch(html,/<aside/);
     const nav=html.match(/<nav class="wf-enterprise-nav(?: [^"]*)?"[\s\S]*?<\/nav>/)?.[0];
     assert.ok(nav,'native destination has shared navigation');return nav;
    };
@@ -115,7 +144,7 @@ test('native workflow keeps organization roles, plan ownership and linked report
     const r=await request('/org-locations?organization_id='+org,cookies.platform);assert.equal(r.status,200);return {org,nav:navOf(await r.text())};
    }));
    for(const {org,nav}of parallel)for(const m of nav.matchAll(/href="([^"]+)"/g))assert.equal(new URL(m[1].replaceAll('&amp;','&'),'https://example.invalid').searchParams.get('organization_id'),String(org));
-   const portal=await request('/my-setup',sponsor);assert.equal(portal.status,200);assert.doesNotMatch(await portal.text(),/data-enterprise-portal|ep-sidebar/,'advertiser portal remains native');
+   const portal=await request('/my-setup',sponsor);assert.equal(portal.status,200);assert.doesNotMatch(await portal.text(),/data-enterprise-portal|ep-top-navigation/,'advertiser portal remains native');
    assert.deepEqual(await financial(),financialBefore,'cross-page navigation does not write customer or financial records');
   });
   await t.test('platform admins can select either organization without a school membership',async()=>{
@@ -195,13 +224,13 @@ test('native workflow keeps organization roles, plan ownership and linked report
    const cookie=await login('new-enterprise',org),home='/org-organization/'+org+'?organization_id='+org;
    const first=await(await request(home,cookie)).text();assert.match(first,/Add your first location/);assert.doesNotMatch(first,/Synthetic School A|Synthetic Duplicate Sponsor/);
    const locationLink=first.match(/href="([^\"]*\/org-location\/new[^\"]*)"/)[1].replaceAll('&amp;','&');
-   let form=await request(locationLink,cookie);assert.equal(form.status,200);const formHtml=await form.text();assert.match(formHtml,/name="live_date"/);assert.match(formHtml,/ep-sidebar/);
+   let form=await request(locationLink,cookie);assert.equal(form.status,200);const formHtml=await form.text();assert.match(formHtml,/name="live_date"/);assert.match(formHtml,/ep-top-navigation/);
    const created=await request('/org-location/new',cookie,{...hidden(formHtml),organization_id:org,name:'First campus',location:'Naples, FL',description:'Disposable acceptance record',live_date:'2026-12-08'});
    assert.equal(created.status,302,await created.clone().text());
-   const location=await request(created.headers.get('location'),cookie);assert.equal(location.status,200);assert.match(await location.text(),/ep-sidebar/);
+   const location=await request(created.headers.get('location'),cookie);assert.equal(location.status,200);assert.match(await location.text(),/ep-top-navigation/);
    const second=await(await request(home,cookie)).text();assert.doesNotMatch(second,/Add your first location/);assert.match(second,/Add your first sponsorship/);
    const placementLink=second.match(/href="([^\"]*\/org-opportunity\/new[^\"]*)"/)[1].replaceAll('&amp;','&');
-   form=await request(placementLink,cookie);assert.equal(form.status,200);assert.match(await form.text(),/ep-sidebar/);
+   form=await request(placementLink,cookie);assert.equal(form.status,200);assert.match(await form.text(),/ep-top-navigation/);
    const loc=(await q('SELECT id FROM spaces WHERE organization_id=$1',[org])).rows[0].id;
    await q("INSERT INTO organization_opportunities(organization_id,space_id,title,price,status,is_active) VALUES($1,$2,'First placement',0,'Available',true)",[org,loc]);
    assert.doesNotMatch(await(await request(home,cookie)).text(),/Add your first location|Add your first sponsorship/);

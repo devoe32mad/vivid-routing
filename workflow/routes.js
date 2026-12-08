@@ -10,7 +10,14 @@ function mount(app,{q,pool,providers={}}){
  require('./native-onboarding').guard(app,{q});
  const handle=fn=>async(req,res,next)=>{try{res.set('Cache-Control','private, no-store');await fn(req,res,next);}catch(e){if(!e.status)console.error('Workflow request failed:',e.code||e.message);res.status(e.status||500).send(view.h(e.status?e.message:'Unable to load this workspace. Please try again.'));}};
  const show=(title,render,explicit)=>handle(async(req,res)=>{const s=await access(req,q,explicit?req.params.id:undefined),d=await data.load(q,s);if(req.query.stage&&!data.stages.includes(req.query.stage))throw fail('Unknown stage.',400);if(req.query.view&&!['all','mine'].includes(req.query.view))throw fail('Unknown work view.',400);res.send(view.page(s,title,render(s,d,req.query,token(req))));});
- app.get('/org-organization/:id',show('Overview',view.overview,true));
+ app.get('/org-organization/:id',handle(async(req,res,next)=>{
+  if(!require('../enterprise/portal').enabled())return show('Overview',view.overview,true)(req,res,next);
+  await access(req,q,req.params.id);
+  if(req.query.view&&!['all','mine'].includes(req.query.view))throw fail('Unknown work view.',400);
+  // Keep the reference Overview's native reports and drill-downs. The shared
+  // enterprise renderer adds the reviewed work queue above that same body.
+  return next();
+ }));
  app.get('/org-sponsors',show('Sponsors & Pipeline',view.pipeline));
  app.get('/org-sponsors/:id',handle(async(req,res)=>{const s=await access(req,q),d=await data.load(q,s),a=d.advertisers.find(a=>Number(a.id)===id(req.params.id));if(!a)throw fail('Sponsor not found in your permitted locations.',404);if(req.query.task&&!d.tasks.some(t=>Number(t.id)===id(req.query.task)&&t.advertiser_id===a.id))throw fail('Follow-up not found.',404);if(req.query.opportunity&&!d.opportunities.some(o=>Number(o.id)===id(req.query.opportunity)&&o.advertiser_id===a.id))throw fail('Opportunity not found.',404);res.send(view.page(s,a.name,view.detail(s,d,a,req.query,token(req))));}));
  app.get('/org-workflow-settings',show('Workflow preferences',(s,d,query,t)=>view.preferences(s,d,t)));

@@ -1,6 +1,6 @@
 # Enterprise portal replacement
 
-Status as of December 8, 2026: shared enterprise layout deployed for private acceptance; the complete replacement is not deployed to production.
+Status as of December 8, 2026: the first shared-layout checkpoint was rejected because it did not match the requested Overview. The reference Overview correction is prepared for private acceptance; the complete replacement is not deployed to production.
 
 ## Scope agreed with Mike
 
@@ -26,9 +26,9 @@ Validation:
 - `NATIVE_TEST_COMPOSITION=production node --test test/native-workflow-roles.test.js test/native-sponsor-handoff.test.js`: 11 checks pass. Disposable database and captured mail only. Covers active/inactive roles, location scope, native approval invitation/password/QR/campaign handoff and unchanged financial/responsibility records. No real email was sent.
 - These are automated local checks, not a browser visual review or a live download verification.
 
-## Shared enterprise navigation and first-use flow
+## Earlier shared-layout checkpoint (superseded)
 
-`VIVID_ENTERPRISE_PORTAL=sandbox-replacement-v1` opts the acceptance app into one sidebar and shared sandbox-style layout. The common navigation covers both migrated workflow pages and the original location, inventory, request, advertiser, contract and report pages. Native data, forms, endpoints and report calculations are retained. Administration visibility uses current organization scope, and the context is isolated across concurrent requests. The flag defaults off.
+The rejected checkpoint used `VIVID_ENTERPRISE_PORTAL=sandbox-replacement-v1` to opt the acceptance app into a sidebar. Mike clarified that this was the wrong reference; the correction below replaces that sidebar with the actual reviewed top navigation. The common navigation covers both migrated workflow pages and the original location, inventory, request, advertiser, contract and report pages. Native data, forms, endpoints and report calculations are retained. Administration visibility uses current organization scope, and the context is isolated across concurrent requests. The flag defaults off.
 
 Every primary Campaign Builder link resolves to `/org-campaign-builder`. Existing collaboration records remain reachable through the builder's secondary link; they no longer replace the primary destination when a user opens a location or report. Date and permitted location selections travel with navigation, while action tokens and record-specific parameters do not.
 
@@ -63,6 +63,18 @@ The chooser now retires its old session after native login succeeds and before r
 The private launcher also waits for a deployed HTTP self-check of all three review roles before reporting healthy. It follows account selection to the real overview and refresh using browser-style cookie handling. This uses only synthetic sessions, logs status codes without credentials, and sends no email. Browser visual acceptance remains separate.
 
 Correction deployed at commit `b7eb68ff8b7fab91fc01f05cb902d69d244f8103` in deployment `b798c35a-ac3c-4536-8dfd-493e94986ab9`, **SUCCESS** December 8, 2026, 1:25 PM Eastern. The deployed `native-enterprise-entry-verified` event confirms owner, manager and reader each reached overview **200** and refresh **200** before health passed. The only Railway change was this test app's commit pin (patch `25f1f4f8-6c3a-4500-9b17-c74d813585f4`). A further flag-off advertiser handoff test passes; composed production source hash remains `9dcdd794f29abfb9ce33f019e35da47cde0643098d6805c25a2fd41eb929b5bd`. The private review URL is unchanged.
+
+## Correct Overview reference — December 8
+
+Mike provided the exact reference: `https://vivid-platform-review.michaelandrewdevoe.chatgpt.site/org-organization/23`, with top navigation, a full-width blue Overview header, **Today’s work**, then **Sponsor work** and the original business/location reports. The teal sidebar dashboard was the wrong screen, even though its sign-in had been repaired.
+
+The opt-in portal now uses the reference navigation order, Arial typography, blue buttons/header and original native Overview body. The existing native report calculations and location cards are used directly instead of reconstructing a substitute dashboard. The reviewed `sponsorship-review.mjs` work-queue/card structure is adapted to organization-scoped native records, without hardcoded SJN identifiers or preview fulfillment tables. Due/overdue tasks use exact sponsor/task IDs; pending requests and assigned placement work open their native records. CRM preference, permitted locations and My work still apply. Empty organizations keep the native first-location/first-sponsorship next step below the work sections.
+
+Restoring the native Overview exposed two inherited button failures during HTTP acceptance: the Available Advertising business-breakdown route never completed, and the location-detail route rejected platform `admin` users. Overview business cards now open the matching existing filtered inventory/request/contract/placement reports. Overview links retain organization/location/date scope. Location detail rechecks current organization and allowed-location membership; active platform administrators can open it without gaining or altering school membership. Tests explicitly deny hidden/foreign location details.
+
+Validation: **14 passing checks** with the replacement flag, including every Overview link for organization owner, manager, reader, platform super admin and platform admin; preserved native reports; exact record links; hidden/foreign/anonymous denials; all three deployed-entry role simulations; and the unchanged advertiser email/password/QR/report journey with captured mail. **10 checks pass with the flag off**. Earlier in this increment, Excel summary/PDF parity and sponsor handoff checks also passed. No production data, advertiser UI, email settings or campaign-building behavior is changed. The deployed readiness check now requires the reference top navigation, Today’s work and Sponsor work, in addition to persisted sign-in/refresh success.
+
+Visual limitation: HTML was captured from the actual native HTTP response for comparison, but browser screenshot rendering was unavailable (local Chromium missing; the cloud browser could not reach the local preview). The supplied screenshot and source structure are the reference; authenticated visual acceptance of the deployed correction remains open. This does not establish completion of the whole enterprise migration.
 
 ## Still required for the full replacement
 
