@@ -2,13 +2,13 @@
 
 Updated December 8, 2026
 
-December 8 release preparation: the production-specific command and separate transactional migration ledger are implemented and locally tested. They preserve native renewal processing and omit startup data jobs. No production change is deployed. The isolated live-data recovery/reconciliation rehearsal and integration configuration remain open; see `production-workflow-release.md` for current evidence and limits.
+December 8 production release: the reviewed native workflow and three additive schema migrations are live. The isolated logical recovery rehearsal preserved all 27 protected native tables and exact financial groups; all seven feature tables stayed empty. No sandbox records were imported. Current deployment, backup, verification limits and rollback evidence are in [production-workflow-release.md](production-workflow-release.md).
 
-Status: Overview, Sponsors & Pipeline, scoped Campaign Builder and native advertiser handoff are integrated in private synthetic staging. The current staging application is pinned to `10070af82f819de9173fba74d27c4819897cc2d9`; role verification is in `workflow-role-acceptance.md`. The authorized read-only live database audit and manual backup are complete, and the earlier synthetic backup restore passed. No production application changes, business-data imports or live permission changes have been made. The production backup still needs an isolated restore test.
+Status: Overview, Sponsors & Pipeline, scoped Campaign Builder and native advertiser handoff are deployed. Revenue Pipeline, Sales Rep Report and native role/hierarchy behavior are retained. New-enterprise acceptance with real invitation delivery is next; company discovery/AI providers and automated outreach are not activated. The older private synthetic staging remains on its December 3 code, independently of production.
 
 **Feature-only migration decision (December 3):** Mike confirmed that simulated businesses and schools do not carry forward. Do not import sandbox accounts, prospects, inventory, stages, contracts, payments, activity, passwords, sessions, or illustrative results, including public-research prospects mixed into the simulation. Preserve existing production records in place. Complete the migration, then perform the business acceptance journey with a newly created enterprise customer. This supersedes the earlier sandbox business-data import/manifest plan. No deletion of existing production customer or demonstration records is included in this checkpoint.
 
-Production baseline: `devoe32mad/vivid-routing` main `cc19111e4ebf646522e8b8c5e141c6b30a7a6048`, verified against GitHub on December 2. Integration branch: `integration/sandbox-workflow-20261202`.
+Pre-migration production baseline: `devoe32mad/vivid-routing` main `cc19111e4ebf646522e8b8c5e141c6b30a7a6048`, verified against GitHub on December 2. Integration branch: `integration/sandbox-workflow-20261202`.
 
 Sandbox reference: `devoe32mad/vivid-ai-integration-staging`, branch `feature/local-sponsor-crm`; private runtime `7ba6a30a10be7886adad3bccc7e65fe0c3b06bdd`. Its `integration-test` directory contains the isolated implementation. It is a reference for selected features, not a production host or database to deploy wholesale.
 
