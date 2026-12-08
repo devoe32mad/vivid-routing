@@ -58360,6 +58360,9 @@ const locationPipelineCards =
       );
 
     } catch (err) {
+      if (err.message === "Valid organization is required.") {
+        return res.status(403).send("Sign in to your organization to continue.");
+      }
       console.error(
         "ORGANIZATION REVENUE PIPELINE ERROR:",
         err

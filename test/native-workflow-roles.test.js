@@ -46,6 +46,14 @@ test('native workflow keeps organization roles, plan ownership and linked report
   const hidden=html=>Object.fromEntries([...html.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)"/g)].map(m=>[m[1],m[2]]));
   const financial=async()=>({contracts:(await q('SELECT id,total_contract_value,status FROM contracts ORDER BY id')).rows,events:(await q('SELECT count(*)::int n FROM events')).rows,qr:(await q('SELECT count(*)::int n FROM qr_codes')).rows,responsibility:(await q('SELECT * FROM organization_responsibility ORDER BY organization_id,dataset,root_kind,root_id')).rows});
   const financialBefore=await financial();
+  await t.test('anonymous Revenue Pipeline requests fail as access denials without querying another organization',async()=>{
+   for(const suffix of ['',base,'?organization_id='+f.foreignOrg]){
+    const r=await request('/org-revenue-pipeline'+suffix);
+    assert.equal(r.status,403);
+    assert.equal(await r.text(),'Sign in to your organization to continue.');
+   }
+   assert.deepEqual(await financial(),financialBefore);
+  });
   assert.equal(financialBefore.contracts[0].total_contract_value,'2500');
   const reportTables=html=>[...html.matchAll(/<table\b[^>]*>[\s\S]*?<\/table>/g)].map(m=>m[0]);
   const repTablesBefore=reportTables(await(await request('/org-sales-reps'+base,cookies['owner-a'])).text());
