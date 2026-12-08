@@ -64,6 +64,7 @@ async function start(){
  const {app,pool,q}=native.exports;
  app.get('/_staging/health',async(req,res)=>{try{await q('SELECT 1');res.json({ready:true,environment:'native-invitation-test'});}catch{res.status(503).json({ready:false});}});
  mountReview(app,{q,fixture,origin:'http://127.0.0.1:'+Number(process.env.PORT||3000),password:process.env.STAGING_QA_PASSWORD,mode:process.env.INVITATION_TEST_MODE});
+ require('./enterprise-review').mount(app,{q,fixture,origin:'http://127.0.0.1:'+Number(process.env.PORT||3000),password:process.env.STAGING_QA_PASSWORD});
  const server=await new Promise(resolve=>{const s=app.listen(Number(process.env.PORT||3000),'0.0.0.0',()=>resolve(s));});
  process.once('SIGTERM',()=>server.close(()=>pool.end().then(()=>process.exit(0))));
  console.log(JSON.stringify({format:'native-invitation-test-ready',request:fixture.request,mode:process.env.INVITATION_TEST_MODE,synthetic:true}));

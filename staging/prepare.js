@@ -77,6 +77,7 @@ function prepare(root) {
   const workflowAnchor = 'require("./responsibility-routes").register(app,{q,organizationNav});';
   if(source.split(workflowAnchor).length!==2)throw Error('Workflow mount boundary changed.');
   source=source.replace(workflowAnchor,'require("./workflow/routes").mount(app,{q,pool,providers:require("./staging/discovery-provider").create(q)});\n'+workflowAnchor);
+  source=require('../enterprise/install').install(source);
   source += '\nmodule.exports = {app,pool,q,hashPassword};\n';
   return {source, statements, applied, schemaHash:createHash('sha256').update(statements.join('\n')).digest('hex')};
 }

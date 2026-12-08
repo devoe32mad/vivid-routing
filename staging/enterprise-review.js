@@ -1,0 +1,39 @@
+'use strict';
+const {csrf,validCsrf}=require('../workflow/native-onboarding');
+const {enabled}=require('../enterprise/portal');
+
+// This is a private acceptance-test entry point, never mounted by native/start.
+// Account choices are fixed synthetic fixtures and sign in through native auth.
+function mount(app,{q,fixture,origin,password}) {
+  if (!enabled()) return;
+  const roles={
+    owner:{key:'owner-a',label:'Organization administrator',detail:'Manage this test organization, its locations and team.'},
+    manager:{key:'manager-a',label:'Location manager',detail:'Work only with the location assigned to this account.'},
+    reader:{key:'reader-a',label:'Read-only user',detail:'Review permitted records without editing them.'}
+  };
+  app.get('/_staging/enterprise',(req,res)=>{
+    const token=csrf(req);
+    res.type('html').send(`<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Vivid enterprise review</title><style>body{margin:0;background:#f5f7f4;color:#17333e;font:17px/1.55 system-ui}main{max-width:960px;margin:48px auto;padding:28px}header{background:#122e39;color:white;border-radius:18px;padding:32px}h1{font-size:36px;line-height:1.2}section{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:18px;margin:24px 0}form{background:white;padding:24px;border:1px solid #dce4e2;border-radius:16px}h2{font-size:21px}button{background:#176b59;color:white;border:0;border-radius:10px;padding:14px;font:700 16px system-ui;cursor:pointer}a{color:#176b59}button:focus-visible,a:focus-visible{outline:3px solid #c89a30;outline-offset:3px}</style></head><body><main><header><p>VIVID · PRIVATE ENTERPRISE REVIEW</p><h1>Try the enterprise workspace</h1><p>Choose a test account to review navigation and access. These accounts use a separate test database.</p></header><section>${Object.entries(roles).map(([value,role])=>`<form method="post" action="/_staging/enterprise"><input type="hidden" name="csrf" value="${token}"><input type="hidden" name="role" value="${value}"><h2>${role.label}</h2><p>${role.detail}</p><button>Open as ${role.label.toLowerCase()}</button></form>`).join('')}</section><p>Signing in here switches this private test tab to the selected account. Live customer accounts are unchanged.</p><p><a href="/_staging/invitation">Advertiser setup test</a></p></main></body></html>`);
+  });
+  app.post('/_staging/enterprise',async(req,res)=>{
+    if (!validCsrf(req)) return res.status(403).send('Reopen the private review page before selecting an account.');
+    const role=roles[req.body.role];
+    if (!role) return res.status(400).send('Choose one of the listed test accounts.');
+    try {
+      const email=role.key+'@staging.example.invalid';
+      const user=(await q('SELECT email FROM users WHERE id=$1',[fixture.users[role.key]])).rows[0];
+      if (user?.email!==email) throw Error('Synthetic account mismatch.');
+      const response=await fetch(origin+'/org-login',{method:'POST',redirect:'manual',headers:{
+        'x-forwarded-proto':'https','x-vivid-staging-auth':process.env.STAGING_ACCESS_SECRET,
+        'content-type':'application/x-www-form-urlencoded'
+      },body:new URLSearchParams({email,password,organization_id:fixture.org})});
+      await response.arrayBuffer();
+      if (response.status!==302) throw Error('Native test sign-in failed.');
+      const cookies=response.headers.getSetCookie().filter(value=>/^connect\.sid=/.test(value));
+      if (!cookies.length) throw Error('Native session was not saved.');
+      res.setHeader('Set-Cookie',cookies);
+      return res.redirect(303,'/org-organization/'+fixture.org+'?organization_id='+fixture.org);
+    } catch { return res.status(503).send('This test account could not be opened. Its native login and access must be checked.'); }
+  });
+}
+module.exports={mount};

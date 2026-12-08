@@ -1,16 +1,18 @@
 # Enterprise portal replacement
 
-Status as of December 8, 2026: preparation branch only; the complete replacement is not deployed.
+Status as of December 8, 2026: shared enterprise layout prepared for private acceptance; the complete replacement is not deployed to production.
 
 ## Scope agreed with Mike
 
 Replace the enterprise experience with the reviewed sandbox as one coherent portal, in a separate staging app/database before production review. Keep the original advertiser portal, customer invitation/password/login paths, email record links, organization/location roles, sales responsibilities, existing revenue pipeline and live records. Do not import sandbox businesses, schools or synthetic activity. Artwork changes and new Performance Insights work are deferred.
 
+Latest direction: **Build My Campaign is parked**. No campaign editing, generation or sending behavior is changed in this increment. Its existing navigation destination is made consistent with the rest of the enterprise workspace.
+
 - Branch: `integration/enterprise-sandbox-replacement-20261208`
 - Base: `1326228e03afa4b331cd22f116dc48e4b0be81b7`
 - Reviewed sandbox frontend source: Site `appgprj_6ad8f7810338819184204e8264bd6e4e`, version 57, commit `fb75fc93b6bf6d56eafa6b83faed032354be9388`. The private-platform adapter contains additional reviewed fixes and must also be reconciled; the original frontend alone is not the whole reviewed application.
 - Production remains pinned to `27ebb7e315beebd13e60f99be56659d1cc0caef2`. Nothing in this branch has been promoted.
-- The isolated `vivid-workflow-staging` project already exists. No deployment of this branch, reset of its database, or production data change has been performed during this replacement preparation.
+- Private acceptance uses the already authorized `native-invitation-test` app and its separate synthetic Postgres, behind the owner-private `vivid-native-setup-test` Site. No new public domain is needed. The original review, separate baseline staging, production services and their databases are not deployment targets.
 
 ## Enterprise Excel summary
 
@@ -24,9 +26,21 @@ Validation:
 - `NATIVE_TEST_COMPOSITION=production node --test test/native-workflow-roles.test.js test/native-sponsor-handoff.test.js`: 11 checks pass. Disposable database and captured mail only. Covers active/inactive roles, location scope, native approval invitation/password/QR/campaign handoff and unchanged financial/responsibility records. No real email was sent.
 - These are automated local checks, not a browser visual review or a live download verification.
 
+## Shared enterprise navigation and first-use flow
+
+`VIVID_ENTERPRISE_PORTAL=sandbox-replacement-v1` opts the acceptance app into one sidebar and shared sandbox-style layout. The common navigation covers both migrated workflow pages and the original location, inventory, request, advertiser, contract and report pages. Native data, forms, endpoints and report calculations are retained. Administration visibility uses current organization scope, and the context is isolated across concurrent requests. The flag defaults off.
+
+Every primary Campaign Builder link resolves to `/org-campaign-builder`. Existing collaboration records remain reachable through the builder's secondary link; they no longer replace the primary destination when a user opens a location or report. Date and permitted location selections travel with navigation, while action tokens and record-specific parameters do not.
+
+A new enterprise receives an explicit next-step card: add its first location, then its first sponsorship. The location action uses the native creation form and redirect. Those cards disappear after actual records exist. Read-only users do not receive creation controls.
+
+`/_staging/enterprise` is mounted only by the private invitation launcher and only when the replacement flag is enabled. It offers fixed synthetic organization-admin, location-manager and reader accounts, using the original login handler and PostgreSQL session. It requires the existing private gateway and a POST form token; page loads do not authenticate or send email. No platform-admin option, credentials in HTML, production route or live account impersonation is added.
+
+Validation with the replacement enabled: **29 passing checks** across native roles, sponsor handoff, Excel/PDF parity, private invitation, mail boundaries and staging baseline. Includes 40 native page/role combinations, following primary navigation back into the correct builder, concurrent organizations, new-enterprise native location creation, test-account entry, revoked/read-only access and unchanged financial/responsibility/QR records. Mail remains locally captured. Browser visual review and deployed checks remain separate.
+
 ## Still required for the full replacement
 
 1. Port the reviewed sandbox enterprise views and workflow, including private-adapter fixes, onto organization-scoped native records. Exclude hardcoded SJN identities, bundled example businesses and simulated onboarding/checkout.
-2. Use one enterprise navigation/layout across native location, inventory, sponsor, contract and report pages. In particular, the current native `organizationNav` still links Campaign Builder to `/org-campaign-builder-requests`, while the partial migration links `/org-campaign-builder`. This is the route regression Mike encountered. Preserve existing collaboration records under an explicit secondary destination rather than deleting their functionality.
-3. Add the missing cross-page regression: Overview → Location → Campaign Builder, plus refresh/back/deep-link behavior. Current tests follow links from Overview but do not establish consistent navigation inside the destination pages.
-4. Deploy only to isolated staging, verify the complete enterprise journey and original advertiser handoff, and provide a working review URL. Production promotion follows review of that replacement.
+2. Review the shared layout in a browser and reconcile the remaining page-level sandbox workflows. Shared navigation does not by itself mean every reviewed sandbox screen has been migrated.
+3. Finish end-to-end enterprise invitation/new-customer acceptance and verify all required actions within the common workspace. Build My Campaign and artwork remain parked.
+4. Deploy only to isolated acceptance, verify its review entry and original advertiser handoff, and provide a working review URL. Production promotion follows review of the complete replacement.

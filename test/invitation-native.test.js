@@ -33,8 +33,25 @@ test('private invitation continues through native setup, scoped QR routing and a
   server=await new Promise(resolve=>{const s=native.exports.app.listen(0,'127.0.0.1',()=>resolve(s));});
   const origin='http://127.0.0.1:'+server.address().port;
   load('./staging/invitation-start').mountReview(native.exports.app,{q:query,fixture:f,origin,password,mode:'manual'});
+  load('./staging/enterprise-review').mount(native.exports.app,{q:query,fixture:f,origin,password});
   const cookies=r=>r.headers.getSetCookie().map(c=>c.split(';')[0]).join('; ');
   const request=async(url,cookie,body)=>{const r=await fetch(origin+url,{method:body?'POST':'GET',redirect:'manual',headers:{'x-vivid-staging-auth':process.env.STAGING_ACCESS_SECRET,'x-forwarded-proto':'https',...(cookie?{cookie}:{}),...(body?{'content-type':'application/x-www-form-urlencoded'}:{})},...(body?{body:new URLSearchParams(body)}:{})});await r.clone().arrayBuffer();return r;};
+  if(process.env.VIVID_ENTERPRISE_PORTAL==='sandbox-replacement-v1'){
+   assert.equal((await fetch(origin+'/_staging/enterprise',{redirect:'manual'})).status,401,'review accounts are not public');
+   const review=await request('/_staging/enterprise'),html=await review.text(),reviewCookie=cookies(review);
+   assert.equal(review.status,200);assert.match(html,/Try the enterprise workspace/);assert.doesNotMatch(html,new RegExp(password));
+   const token=html.match(/name="csrf" value="([^"]+)"/)[1];
+   assert.equal((await request('/_staging/enterprise',reviewCookie,{csrf:'bad',role:'owner'})).status,403);
+   assert.equal((await request('/_staging/enterprise',reviewCookie,{csrf:token,role:'platform'})).status,400);
+   for(const role of ['owner','manager','reader']){
+    const signed=await request('/_staging/enterprise',reviewCookie,{csrf:token,role});assert.equal(signed.status,303,await signed.clone().text());
+    const home=await request(signed.headers.get('location'),cookies(signed));assert.equal(home.status,200);
+    const content=await home.text();assert.match(content,/data-enterprise-portal="sandbox-replacement-v1"/);
+    assert.equal(content.includes('href="/org-operations?'),role==='owner');
+    if(role==='reader')assert.doesNotMatch(content,/\+ Add Sponsorship/);
+   }
+   assert.equal(mail.length,0,'review account selection cannot send invitations');
+  }
   const login=await request('/org-login','',{email:'owner-a@staging.example.invalid',password,organization_id:f.org});assert.equal(login.status,302);const owner=cookies(login);
   let r=await request('/_staging/invitation');const page=await r.text(),reviewCookie=cookies(r);assert.match(page,/Send test invitation to Mike/);assert.equal(mail.length,0);
   const csrf=page.match(/name="csrf" value="([^"]+)"/)[1];
