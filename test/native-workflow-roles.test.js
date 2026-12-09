@@ -143,8 +143,16 @@ test('native workflow keeps organization roles, plan ownership and linked report
     const listing=await request('/org-marketplace'+base,cookies['owner-a']);assert.match(await listing.text(),/program_id=unassigned/);
     const location=await request('/org-marketplace'+base+'&program_id=unassigned&location_id='+f.loc,cookies['owner-a']);assert.match(await location.text(),/Optional program sponsorship/);
     const slug=(await q('SELECT slug FROM organizations WHERE id=$1',[f.org])).rows[0].slug;
-    const publicRoot=await request('/advertise/'+slug);assert.equal(publicRoot.status,200);assert.match(await publicRoot.text(),/All Opportunities/);
+    const publicRoot=await request('/advertise/'+slug);assert.equal(publicRoot.status,200);const rootHtml=await publicRoot.text();assert.match(rootHtml,/All Opportunities/);assert.match(rootHtml,/Optional program sponsorship/);assert.match(rootHtml,new RegExp("/location/"+f.loc+"/opportunity/"+record.id));assert.doesNotMatch(rootHtml,/No active locations/);
     const publicLocation=await request('/advertise/'+slug+'/location/'+f.loc+'?program_id=all');assert.equal(publicLocation.status,200);assert.match(await publicLocation.text(),/Optional program sponsorship/);
+    await q("UPDATE organization_opportunities SET is_active=false WHERE id=$1",[record.id]);
+    assert.doesNotMatch(await(await request('/advertise/'+slug)).text(),/Optional program sponsorship/);
+    await q("UPDATE organization_opportunities SET is_active=true,available_from=CURRENT_DATE+1 WHERE id=$1",[record.id]);
+    assert.doesNotMatch(await(await request('/advertise/'+slug)).text(),/Optional program sponsorship/);
+    await q("UPDATE organization_opportunities SET available_from=NULL WHERE id=$1",[record.id]);
+    await q("UPDATE organization_opportunities SET is_active=false WHERE organization_id=$1",[f.org]);
+    const empty=await(await request('/advertise/'+slug)).text();assert.match(empty,/No sponsorship opportunities are currently available/);assert.doesNotMatch(empty,/View All Programs/);
+    await q("UPDATE organization_opportunities SET is_active=true WHERE id=$1",[record.id]);
     const updated=await post('/org-opportunity/edit/'+record.id,{...body,title:title+' edited'});assert.equal(updated.status,302,await updated.text());
     const saved=(await q('SELECT title,program_id FROM organization_opportunities WHERE id=$1',[record.id])).rows[0];assert.equal(saved.program_id,null);assert.equal(saved.title,title+' edited');
    }finally{await q('ROLLBACK');}

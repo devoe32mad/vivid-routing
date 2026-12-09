@@ -67735,8 +67735,42 @@ app.get(
         or Athletics, advertisers see the available spots
         immediately. Location remains visible on each card.
       */
+      const commercePrograms =
+        programs.filter(
+          program =>
+            getMarketplaceProgramExperience(program).key !==
+            "giving"
+        );
+
+      const givingPrograms =
+        programs.filter(
+          program =>
+            getMarketplaceProgramExperience(program).key ===
+            "giving"
+        );
+
+      const unassignedPublic = (await q(`
+        SELECT EXISTS (
+          SELECT 1 FROM organization_opportunities oo
+          JOIN spaces s ON s.id=oo.space_id AND s.organization_id=oo.organization_id
+          WHERE oo.organization_id=$1 AND oo.program_id IS NULL
+            AND COALESCE(oo.is_active,true)=true AND oo.status='Available'
+            AND COALESCE(s.is_archived,false)=false
+            AND (oo.available_from IS NULL OR oo.available_from<=CURRENT_DATE)
+            AND (oo.available_until IS NULL OR oo.available_until>=CURRENT_DATE)
+        ) AS available
+      `, [organization.id])).rows[0]?.available;
+      const showAllPrograms =
+        requestedProgramValue.toLowerCase() === "all" ||
+        (!selectedProgram && commercePrograms.length === 0 && givingPrograms.length === 0);
+
+      const showLocations =
+        showAllPrograms ||
+        Boolean(selectedProgram);
+
+      const directMarketplace = showAllPrograms || (isSjnOrganization && Boolean(selectedProgram));
       const sjnOpportunitiesResult =
-        isSjnOrganization && selectedProgramId
+        directMarketplace
           ? await q(
               `
                 SELECT
@@ -67787,7 +67821,7 @@ app.get(
                      oo.organization_id
 
                 WHERE oo.organization_id = $1
-                  AND oo.program_id = $2
+                  AND ($2::int IS NULL OR oo.program_id = $2)
                   AND COALESCE(
                     oo.is_active,
                     true
@@ -67813,7 +67847,7 @@ app.get(
               `,
               [
                 organization.id,
-                selectedProgramId
+                showAllPrograms ? null : selectedProgramId
               ]
             )
           : { rows: [] };
@@ -67847,7 +67881,7 @@ app.get(
       };
 
       const sjnDirectOpportunityCards =
-        !isSjnOrganization || !selectedProgram
+        !directMarketplace
           ? ""
           : sjnOpportunitiesResult.rows.length
             ? `
@@ -67874,9 +67908,7 @@ app.get(
                           : `
                             <div class="marketplace-card-photo marketplace-card-placeholder">
                               <span>${escapeHtml(
-                                getPublicProgramName(
-                                  selectedProgram
-                                ).charAt(0)
+                                (selectedProgram ? getPublicProgramName(selectedProgram) : organization.name).charAt(0)
                               )}</span>
                             </div>
                           `
@@ -67885,9 +67917,7 @@ app.get(
                       <div class="marketplace-card-body">
                         <div class="marketplace-card-kicker">
                           ${escapeHtml(
-                            getPublicProgramName(
-                              selectedProgram
-                            )
+                            selectedProgram ? getPublicProgramName(selectedProgram) : "Sponsorship Opportunity"
                           )}
                         </div>
 
@@ -67897,9 +67927,7 @@ app.get(
 
                         <p class="marketplace-card-location">
                           ${escapeHtml(
-                            getMarketplaceProgramExperience(
-                              selectedProgram
-                            ).key === "publication"
+                            isSjnOrganization && selectedProgram && getMarketplaceProgramExperience(selectedProgram).key === "publication"
                               ? "Celtic Nation Magazine"
                               : opportunity.location_name
                           )}
@@ -67951,46 +67979,9 @@ app.get(
                 font-size:16px;
                 line-height:1.6;
               ">
-                New ${escapeHtml(
-                  getPublicProgramName(
-                    selectedProgram
-                  ).toLowerCase()
-                )} opportunities are being prepared. Please check back soon.
+                No sponsorship opportunities are currently available. Please check back soon.
               </div>
             `;
-
-      const commercePrograms =
-        programs.filter(
-          program =>
-            getMarketplaceProgramExperience(program).key !==
-            "giving"
-        );
-
-      const givingPrograms =
-        programs.filter(
-          program =>
-            getMarketplaceProgramExperience(program).key ===
-            "giving"
-        );
-
-      const unassignedPublic = (await q(`
-        SELECT EXISTS (
-          SELECT 1 FROM organization_opportunities oo
-          JOIN spaces s ON s.id=oo.space_id AND s.organization_id=oo.organization_id
-          WHERE oo.organization_id=$1 AND oo.program_id IS NULL
-            AND COALESCE(oo.is_active,true)=true AND oo.status='Available'
-            AND COALESCE(s.is_archived,false)=false
-            AND (oo.available_from IS NULL OR oo.available_from<=CURRENT_DATE)
-            AND (oo.available_until IS NULL OR oo.available_until>=CURRENT_DATE)
-        ) AS available
-      `, [organization.id])).rows[0]?.available;
-      const showAllPrograms =
-        requestedProgramValue.toLowerCase() === "all" ||
-        (!selectedProgram && commercePrograms.length === 0 && givingPrograms.length === 0);
-
-      const showLocations =
-        showAllPrograms ||
-        Boolean(selectedProgram);
 
       const selectedExperience =
         selectedProgram
@@ -68601,7 +68592,7 @@ margin-top:10px;
               text-align:center;
               color:#65776b;
             ">
-              No active locations are currently available.
+              No sponsorship opportunities are currently available.
             </div>
           `;
 
@@ -69026,7 +69017,7 @@ margin-top:10px;
                     text-align:center;
                   ">
 
-                    <a
+                    ${commercePrograms.length || givingPrograms.length ? `<a
                       href="/advertise/${encodeURIComponent(
                         organization.slug
                       )}"
@@ -69043,7 +69034,7 @@ margin-top:10px;
                           ? "Advertise or Sponsor"
                           : "View All Programs"
                       }
-                    </a>
+                    </a>` : ""}
 
                     <h2 style="
                       margin:0 0 12px;
@@ -69070,7 +69061,7 @@ margin-top:10px;
                     ">
                       ${
                         showAllPrograms
-                          ? "Choose a location to view all currently available opportunities."
+                          ? "Browse available sponsorships and advertising opportunities. Select a placement to view details and submit a request."
                           : escapeHtml(
                               selectedProgram.description ||
                               selectedExperience.defaultDescription
@@ -69081,7 +69072,7 @@ margin-top:10px;
                     ${selectedProgramHeroHtml}
 
                     ${
-                      isSjnOrganization && selectedProgram
+                      directMarketplace
                         ? sjnDirectOpportunityCards
                         : `
                           <div class="public-location-grid">
