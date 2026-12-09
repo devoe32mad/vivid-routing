@@ -32,7 +32,7 @@ function install(source) {
       \` : ''}
 `);
  let tail=source.slice(end);
- const photoPattern=/(src="\/org-opportunity\/\$\{opportunity\.id\}\/photo"[\s\S]{0,500}?)object-fit:cover;/g;
+ const photoPattern=/(src="(?:\/org-opportunity\/\$\{opportunity\.id\}\/photo|\$\{sponsorshipArtwork\.marketplaceImage\(opportunity\)\})"[\s\S]{0,500}?)object-fit:cover;/g;
  let photoCount=0;
  tail=tail.replace(photoPattern,(_,prefix)=>{photoCount++;return prefix+"object-fit:${organization.slug === 'via-via-demo' ? 'contain' : 'cover'};";});
  if(photoCount!==2)throw new Error('Public opportunity photo templates changed');
