@@ -61100,7 +61100,7 @@ const opportunityResult = await q(
       oo.status,
       oo.display_order,
       oo.is_active,
-      oo.photo_data IS NOT NULL AS has_photo,
+      oo.photo_data IS NOT NULL AS has_photo, oo.advertising_type, oo.stock_artwork_key,
       p.name AS program_name,
       s.name AS location_name,
       qr.name AS qr_name
@@ -61162,9 +61162,9 @@ opportunities =
     `
     : opportunities.map(opportunity => `
       <div class="marketplace-card">
-${opportunity.has_photo ? `
+${sponsorshipArtwork.marketplaceImage(opportunity) ? `
   <img
-    src="/org-opportunity/${opportunity.id}/photo"
+    src="${sponsorshipArtwork.marketplaceImage(opportunity)}"
     alt="${escapeHtml(opportunity.title)}"
     style="
       width:100%;
@@ -67800,7 +67800,7 @@ app.get(
                   oo.id,
                   oo.space_id,
                   s.name AS location_name,
-                  oo.photo_data IS NOT NULL AS has_photo,
+                  oo.photo_data IS NOT NULL AS has_photo, oo.advertising_type, oo.stock_artwork_key,
 
                   COALESCE(
                     NULLIF(to_jsonb(oo)->>'opportunity_name', ''),
@@ -67918,11 +67918,11 @@ app.get(
                       )}/location/${opportunity.space_id}/opportunity/${opportunity.id}"
                     >
                       ${
-                        opportunity.has_photo
+                        sponsorshipArtwork.marketplaceImage(opportunity)
                           ? `
                             <img
                               class="marketplace-card-photo"
-                              src="/org-opportunity/${opportunity.id}/photo"
+                              src="${sponsorshipArtwork.marketplaceImage(opportunity)}"
                               alt="${escapeHtml(
                                 opportunity.opportunity_name
                               )}"
@@ -69311,7 +69311,7 @@ app.get(
         SELECT
           oo.id,
           oo.program_id,
-          oo.photo_data IS NOT NULL AS has_photo,
+          oo.photo_data IS NOT NULL AS has_photo, oo.advertising_type, oo.stock_artwork_key,
           p.name AS program_name,
           p.program_type,
           COALESCE(
@@ -69526,10 +69526,10 @@ app.get(
           ? opportunities
               .map(opportunity => {
                                 const photoHtml =
-                  opportunity.has_photo
+                  sponsorshipArtwork.marketplaceImage(opportunity)
                     ? `
                       <img
-                        src="/org-opportunity/${opportunity.id}/photo"
+                        src="${sponsorshipArtwork.marketplaceImage(opportunity)}"
                         alt="${escapeHtml(
                           opportunity.opportunity_name
                         )}"
@@ -70501,10 +70501,10 @@ app.get(
           : "";
 
       const photoHtml =
-        opportunity.has_photo
+        sponsorshipArtwork.marketplaceImage(opportunity)
           ? `
             <img
-              src="/org-opportunity/${opportunity.id}/photo"
+              src="${sponsorshipArtwork.marketplaceImage(opportunity)}"
               alt="${escapeHtml(
                 opportunity.opportunity_name
               )}"
