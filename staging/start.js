@@ -14,7 +14,14 @@ async function bootstrap(pool, prepared) {
     if (tables.length && !tables.includes('vivid_synthetic_staging')) throw Error('Refusing to initialize an unmarked database.');
     await client.query(`CREATE TABLE IF NOT EXISTS vivid_synthetic_staging (id integer PRIMARY KEY CHECK(id=1), marker text NOT NULL, schema_hash text NOT NULL, recovery_canary text NOT NULL DEFAULT 'baseline', created_at timestamptz NOT NULL DEFAULT now())`);
     const marker = (await client.query('SELECT * FROM vivid_synthetic_staging WHERE id=1')).rows[0];
-    if (marker && (marker.marker !== 'synthetic-only-v1' || marker.schema_hash !== prepared.schemaHash)) throw Error('Staging marker or schema version mismatch.');
+    if (marker && marker.marker !== 'synthetic-only-v1') throw Error('Staging marker mismatch.');
+    if (marker && marker.schema_hash !== prepared.schemaHash) {
+      const addition = prepared.statements.filter(sql => /^ALTER TABLE organization_opportunities ADD COLUMN IF NOT EXISTS advertising_type TEXT,\s*ADD COLUMN IF NOT EXISTS qr_cta TEXT,\s*ADD COLUMN IF NOT EXISTS stock_artwork_key TEXT\s*$/.test(sql));
+      const previousHash = crypto.createHash('sha256').update(prepared.statements.filter(sql => !addition.includes(sql)).join('\n')).digest('hex');
+      if (addition.length !== 1 || marker.schema_hash !== previousHash) throw Error('Unapproved staging schema version mismatch.');
+      await client.query(addition[0]);
+      await client.query('UPDATE vivid_synthetic_staging SET schema_hash=$1 WHERE id=1',[prepared.schemaHash]);
+    }
     if (!marker) {
       await require('./prepare').initialize(client, prepared.statements);
       await client.query(require('../responsibility-store').SCHEMA);
