@@ -1,3 +1,4 @@
+const sponsorshipArtwork = require("./sponsorship-artwork");
 const express = require("express");
 const session = require("express-session");
 const PgSession =
@@ -5319,6 +5320,9 @@ await q(`
   ALTER TABLE organization_opportunities
   ADD COLUMN IF NOT EXISTS photo_file_name TEXT
 `);
+await q(`ALTER TABLE organization_opportunities ADD COLUMN IF NOT EXISTS advertising_type TEXT,
+  ADD COLUMN IF NOT EXISTS qr_cta TEXT,
+  ADD COLUMN IF NOT EXISTS stock_artwork_key TEXT`);
 
 /*
   Give the SJN Magazine program real public inventory for
@@ -65498,6 +65502,7 @@ const programOptions = programsResult.rows
         "
       ></textarea>
     </div>
+${sponsorshipArtwork.uploadForm({},false)}
 <div style="grid-column:1 / -1;">
   <label style="
     display:block;
@@ -65522,6 +65527,7 @@ const programOptions = programsResult.rows
     JPG, PNG, or WebP. Maximum size: 8 MB.
   </div>
 </div>
+
  <div>
   <label style="
     display:block;
@@ -65786,14 +65792,16 @@ app.post(
       const description = String(
         req.body.description || ""
       ).trim();
-const photoData =
-  req.file?.buffer || null;
+const artworkFields = sponsorshipArtwork.fields(req.body, req.file);
+      if (artworkFields.error) return res.status(400).send(artworkFields.error);
+      const photoData =
+  artworkFields.file?.buffer || null;
 
 const photoMimeType =
-  req.file?.mimetype || null;
+  artworkFields.file?.mimetype || null;
 
 const photoFileName =
-  req.file?.originalname || null;
+  artworkFields.file?.originalname || null;
       const price = Number(
         req.body.price
       );
@@ -66087,6 +66095,7 @@ if (
             photo_data,
             photo_mime_type,
             photo_file_name,
+            advertising_type, qr_cta, stock_artwork_key,
 
             price,
             annual_price,
@@ -66113,6 +66122,7 @@ if (
             $8,
             $9,
             $10,
+            $18, $19, NULLIF($20,''),
 
             $11,
             $11,
@@ -66148,7 +66158,8 @@ if (
 
           status,                  // $15
           displayOrder,            // $16
-          createdBy                // $17
+          createdBy,               // $17
+          artworkFields.type, artworkFields.cta, artworkFields.stockKey
         ]
       );
     
@@ -66231,6 +66242,7 @@ app.post(
           title,
           description,
           category,
+          program_id, advertising_type, qr_cta, stock_artwork_key, photo_data, photo_mime_type, photo_file_name,
           price,
           pricing_unit,
           suggested_term_length,
@@ -66295,6 +66307,7 @@ app.post(
           title,
           description,
           category,
+          advertising_type, qr_cta, stock_artwork_key, photo_data, photo_mime_type, photo_file_name,
           price,
           annual_price,
           pricing_unit,
@@ -66316,6 +66329,7 @@ app.post(
           $4,
           $5,
           $6,
+          $13,$14,$15,$16,$17,$18,
           $7,
           $7,
           $8,
@@ -66346,7 +66360,7 @@ app.post(
         Number(
           source.display_order || 1
         ) + 1,
-        createdBy
+        createdBy, source.advertising_type, source.qr_cta, source.stock_artwork_key, source.photo_data, source.photo_mime_type, source.photo_file_name
       ]);
 
       return res.redirect(
@@ -66429,6 +66443,7 @@ SELECT
   oo.title,
   oo.description,
   oo.category,
+  oo.advertising_type, oo.qr_cta, oo.stock_artwork_key,
 
   oo.annual_price,
   oo.price,
@@ -66724,6 +66739,7 @@ SELECT
                         "
                       >${opportunity.description || ""}</textarea>
                     </div>
+${sponsorshipArtwork.uploadForm(opportunity,true)}
 <div style="grid-column:1 / -1;">
   <label style="
     display:block;
@@ -66749,6 +66765,7 @@ SELECT
     JPG, PNG, or WebP. Maximum size: 8 MB.
   </div>
 </div>
+
                     <div>
   <label style="
     display:block;
@@ -67079,14 +67096,16 @@ app.post(
       ).trim();
 
 
+      const artworkFields = sponsorshipArtwork.fields(req.body, req.file);
+      if (artworkFields.error) return res.status(400).send(artworkFields.error);
       const photoData =
-  req.file?.buffer || null;
+  artworkFields.file?.buffer || null;
 
 const photoMimeType =
-  req.file?.mimetype || null;
+  artworkFields.file?.mimetype || null;
 
 const photoFileName =
-  req.file?.originalname || null;
+  artworkFields.file?.originalname || null;
       const price = Number(
   req.body.price
 );
@@ -67344,6 +67363,9 @@ if (!allowedTermUnits.includes(suggestedTermUnit)) {
               photo_file_name
             ),
 
+            advertising_type = COALESCE($18, advertising_type),
+            qr_cta = COALESCE($19, qr_cta),
+            stock_artwork_key = CASE WHEN $20::text IS NULL THEN stock_artwork_key ELSE NULLIF($20,'') END,
             price = $9,
             annual_price = $9,
             pricing_unit = $10,
@@ -67380,7 +67402,8 @@ if (!allowedTermUnits.includes(suggestedTermUnit)) {
 
           opportunityId,           // $15
           organizationId,          // $16
-          spaceId                  // $17
+          spaceId,                 // $17
+          artworkFields.type, artworkFields.cta, artworkFields.stockKey
         ]
       );
  
@@ -70211,6 +70234,7 @@ app.get(
           oo.id,
           oo.program_id,
           oo.photo_data IS NOT NULL AS has_photo,
+          oo.advertising_type, oo.qr_cta, oo.stock_artwork_key,
           p.name AS program_name,
           p.program_type,
           COALESCE(
@@ -71013,6 +71037,8 @@ app.get(
                     </div>
 
                                     </div>
+
+                  ${sponsorshipArtwork.benefits(opportunity, opportunityExperience.key)}
 
                   <a
                     href="#sponsor-form"

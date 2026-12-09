@@ -157,6 +157,31 @@ test('native workflow keeps organization roles, plan ownership and linked report
     const saved=(await q('SELECT title,program_id FROM organization_opportunities WHERE id=$1',[record.id])).rows[0];assert.equal(saved.program_id,null);assert.equal(saved.title,title+' edited');
    }finally{await q('ROLLBACK');}
   });
+  if(process.env.VIVID_ENTERPRISE_PORTAL==='sandbox-replacement-v1')await t.test('artwork choices persist, preserve photos and advertise plan-specific benefits',async()=>{
+   await q('BEGIN');
+   try{
+    const page=await request('/org-opportunity/new'+base+'&space_id='+f.loc,cookies['owner-a']);const html=await page.text();
+    for(const label of ['Advertising Type','Fence / Banner','Ground / Floor Decal','Magazine / Print','Golf Course Sign','Upload my own photo','Scan Here for New Deals!'])assert.ok(html.includes(label),label);
+    const fields={organization_id:f.org,space_id:f.loc,program_id:'',title:'Art preview QA',category:'Athletics',description:'Private synthetic illustration',price:900,pricing_unit:'Per Year',suggested_term_length:1,suggested_term_unit:'Years',status:'Available',display_order:1,advertising_type:'golf',sponsorship_image_source:'stock',qr_cta:'Scan for a special deal!'};
+    const post=async(route,body,file)=>{const form=new FormData();for(const [key,value] of Object.entries(body))form.append(key,String(value));if(file)form.append('sponsorship_photo',new Blob([file],{type:'image/png'}),'own.png');return fetch(origin+route,{method:'POST',redirect:'manual',headers:{cookie:cookies['owner-a'],'x-forwarded-proto':'https'},body:form});};
+    assert.equal((await post('/org-opportunity/new',{...fields,advertising_type:'invalid'})).status,400);
+    const created=await post('/org-opportunity/new',fields);assert.equal(created.status,302,await created.text());
+    const row=async()=> (await q('SELECT * FROM organization_opportunities WHERE organization_id=$1 AND title=$2',[f.org,fields.title])).rows[0];
+    const r=await row();assert.equal(r.advertising_type,'golf');assert.equal(r.stock_artwork_key,'golf');assert.equal(r.qr_cta,fields.qr_cta);assert.ok(r.photo_data.length>100);
+    const edit=await request('/org-opportunity/edit/'+r.id+base,cookies['owner-a']);assert.match(await edit.text(),/value="golf" selected/);
+    await request('/org-marketplace'+base,cookies['owner-a']);
+    const slug=(await q('SELECT slug FROM organizations WHERE id=$1',[f.org])).rows[0].slug;
+    const link='/advertise/'+slug+'/location/'+f.loc+'/opportunity/'+r.id;
+    const detail=await request(link);assert.equal(detail.status,200);const d=await detail.text();assert.match(d,/More Than a Sponsorship/);assert.match(d,/Available with Performance/);assert.match(d,/Scan for a special deal!/);assert.match(d,/Illustrative stock artwork/);assert.match(d,/Non-scannable sample QR/);
+    const photo=await request('/org-opportunity/'+r.id+'/photo');assert.equal(photo.status,200);assert.match(photo.headers.get('content-type'),/image\/png/);
+    const kept=await post('/org-opportunity/edit/'+r.id,{...fields,sponsorship_image_source:'keep',qr_cta:'Updated offer'});assert.equal(kept.status,302,await kept.text());const k=await row();assert.equal(k.qr_cta,'Updated offer');assert.deepEqual(k.photo_data,r.photo_data);
+    const bytes=require('node:fs').readFileSync(path.join(__dirname,'../assets/sponsorship-stock/fence.png'));
+    const uploaded=await post('/org-opportunity/edit/'+r.id,{...fields,advertising_type:'fence',sponsorship_image_source:'upload'},bytes);assert.equal(uploaded.status,302,await uploaded.text());
+    const u=await row();assert.equal(u.stock_artwork_key,null);assert.equal(u.advertising_type,'fence');assert.deepEqual(Buffer.from(u.photo_data),bytes);
+    const custom=await request(link);assert.doesNotMatch(await custom.text(),/Illustrative stock artwork — actual placement may differ/);
+    const digital=await post('/org-opportunity/edit/'+r.id,{...fields,advertising_type:'web',sponsorship_image_source:'keep'});assert.equal(digital.status,302,await digital.text());const digitalHtml=await(await request(link)).text();assert.match(digitalHtml,/More Than a Sponsorship/);assert.doesNotMatch(digitalHtml,/Non-scannable sample QR/);
+   }finally{await q('ROLLBACK');}
+  });
   await t.test('anonymous Revenue Pipeline requests fail as access denials without querying another organization',async()=>{
    for(const suffix of ['',base,'?organization_id='+f.foreignOrg]){
     const r=await request('/org-revenue-pipeline'+suffix);
