@@ -27,6 +27,23 @@ module.exports = function installOrgInventoryHierarchy(
         return res.status(404).send("Organization not found.");
       }
 
+      // The original inventory screen initialized a new organization's public
+      // marketplace URL. Keep that native handoff in the hierarchy view too.
+      if (!String(organization.slug || "").trim() && require('./enterprise/portal').enabled()) {
+        const access = await require('./workflow/access').access(req,q);
+        if (access.organizationId !== organizationId) return res.status(403).send('Organization access denied.');
+        if (access.canManage) {
+          const base = String(organization.name || '').trim().toLowerCase()
+            .replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'');
+          const initialized = await q(`UPDATE organizations
+            SET slug=$1,updated_at=CURRENT_TIMESTAMP
+            WHERE id=$2 AND NULLIF(TRIM(slug),'') IS NULL RETURNING slug`,
+            [(base || 'organization')+'-'+organization.id,organization.id]);
+          organization.slug = initialized.rows[0]?.slug ||
+            (await q('SELECT slug FROM organizations WHERE id=$1',[organization.id])).rows[0]?.slug;
+        }
+      }
+
       const programsResult = await q(
         "SELECT id,name FROM organization_programs WHERE organization_id=$1 AND COALESCE(is_active,true)=true ORDER BY display_order,name",
         [organizationId]

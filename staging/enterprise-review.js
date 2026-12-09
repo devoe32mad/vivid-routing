@@ -68,6 +68,10 @@ async function verifyEntry(origin) {
     const organizationId=new URL(destination,origin).searchParams.get('organization_id');
     const builder=await request('/org-campaign-builder?organization_id='+organizationId);
     if(builder.response.status!==200||!builder.html.includes('data-campaign-builder="review-reference"')||!builder.html.includes('Choose from your inventory')||builder.html.includes('aria-label="Campaign steps"'))throw Error('Campaign Builder is not the reviewed sponsor workspace.');
+    const inventory=await request('/org-marketplace?organization_id='+organizationId);
+    const marketplaceLink=inventory.html.match(/href="(\/advertise\/[^\"]+)"[^>]*>View Public Marketplace<\/a>/);
+    if(inventory.response.status!==200||!marketplaceLink)throw Error('Inventory Marketplace button is missing.');
+    if((await request(marketplaceLink[1])).response.status!==200)throw Error('Marketplace button cannot open the organization marketplace.');
     const advertisers=await request('/org-advertisers?organization_id='+organizationId);
     const campaignLink=[...advertisers.html.matchAll(/<a\b[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)].find(m=>m[1].startsWith('/org-active-campaigns?')&&m[2].includes('Active Campaigns'));
     if(advertisers.response.status!==200||!campaignLink)throw Error('Active Campaigns card does not open the campaign list.');

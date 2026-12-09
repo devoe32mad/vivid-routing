@@ -103,6 +103,30 @@ test('native workflow keeps organization roles, plan ownership and linked report
    }finally{await q('ROLLBACK');}
    assert.deepEqual(await financial(),financialBefore);
   });
+  if(process.env.VIVID_ENTERPRISE_PORTAL==='sandbox-replacement-v1')await t.test('inventory restores a new organization marketplace link without changing existing URLs',async()=>{
+   await q('BEGIN');
+   try{
+    await q('UPDATE organizations SET slug=NULL WHERE id=$1',[f.org]);
+    const slug=async()=>(await q('SELECT slug FROM organizations WHERE id=$1',[f.org])).rows[0].slug;
+    for(const name of ['reader-a','manager-a']){
+     assert.equal((await request('/org-marketplace'+base,cookies[name])).status,200);
+     assert.equal(await slug(),null,'only organization administrators initialize the URL');
+    }
+    const response=await request('/org-marketplace'+base,cookies['owner-a']);assert.equal(response.status,200);
+    const html=await response.text(),link=html.match(/href="(\/advertise\/[^\"]+)"[^>]*>View Public Marketplace<\/a>/);
+    assert.ok(link,'new organization has its Marketplace button');assert.equal(link[1],'/advertise/synthetic-school-a-'+f.org);
+    assert.equal(await slug(),'synthetic-school-a-'+f.org);
+    const publicPage=await request(link[1]);assert.equal(publicPage.status,200);assert.match(await publicPage.text(),/Synthetic School A/);
+    assert.match(html,/\+ Add Sponsorship/);assert.match(html,/Advertising Requests/);
+    if(process.env.VIVID_SCREENSHOT_DIR){require('node:fs').mkdirSync(process.env.VIVID_SCREENSHOT_DIR,{recursive:true});require('node:fs').writeFileSync(path.join(process.env.VIVID_SCREENSHOT_DIR,'inventory.html'),html);}
+    await q("UPDATE organizations SET slug='existing-marketplace' WHERE id=$1",[f.org]);
+    for(const name of ['owner-a','manager-a','reader-a','platform','platform-admin']){
+     const result=await request('/org-marketplace'+base,cookies[name]);assert.equal(result.status,200);
+     assert.match(await result.text(),/href="\/advertise\/existing-marketplace"[^>]*>View Public Marketplace/);
+     assert.equal(await slug(),'existing-marketplace');
+    }
+   }finally{await q('ROLLBACK');}
+  });
   await t.test('anonymous Revenue Pipeline requests fail as access denials without querying another organization',async()=>{
    for(const suffix of ['',base,'?organization_id='+f.foreignOrg]){
     const r=await request('/org-revenue-pipeline'+suffix);

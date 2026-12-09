@@ -157,3 +157,21 @@ archived campaigns, date filters, an empty list and return navigation. Invitatio
 mail was captured locally; no real email was sent. Private startup verification
 also follows the Advertisers card, campaign list and each visible campaign detail
 for administrator, location manager and read-only sessions before readiness.
+
+## December 9: Inventory Marketplace button and button contrast
+
+The enterprise link color overrode primary Marketplace button text, producing
+blue text on blue backgrounds. Marketplace action links now explicitly retain
+white text, including visited links. The inventory hierarchy also omitted the
+original inventory page's automatic URL initialization for new organizations.
+When the replacement is enabled, organization administrators now initialize
+only a missing Marketplace slug, using the original organization-name/ID format.
+Existing URLs are preserved, including concurrent initialization. Location
+managers and read-only accounts do not initialize organization URLs.
+
+Validation: 17 HTTP checks pass, covering the new Marketplace button, its public
+destination, existing URLs, roles, native invitations and prior campaign changes.
+Private startup verification follows the inventory Marketplace button for all
+three review roles. Browser screenshot verification was unavailable locally
+because the Chromium binary was missing and its download was blocked; the CSS
+fix was checked against the rendered markup and conflicting selectors.

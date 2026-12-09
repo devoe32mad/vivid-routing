@@ -13,6 +13,7 @@ body.ep-body{margin:0!important;background:#f6f8fc!important;color:#172033!impor
 .ep-page-heading,.ep-native-content>.topbar{background:linear-gradient(135deg,#0b1f3a,#2563eb)!important;color:white!important;padding:30px 40px!important;border-radius:0!important;margin:0!important}
 .ep-page-heading h1,.ep-native-content>.topbar h1{font-size:34px;line-height:1.2;margin:4px 0 6px}.ep-page-heading .ep-eyebrow,.ep-native-content>.topbar .brand{font-size:13px;letter-spacing:2px;text-transform:uppercase;color:#e2e8f0;font-weight:bold;margin:0}.ep-native-content>.topbar .subtitle{color:#e2e8f0;margin:0}
 .ep-body a{color:#2563eb}.ep-body button,.ep-body .btn,.ep-body .wf-button{background:#2563eb;color:white;border:0;border-radius:12px;padding:12px 16px;font:700 16px Arial,sans-serif;cursor:pointer;text-decoration:none;min-height:44px}
+.ep-body a.marketplace-btn,.ep-body a.marketplace-btn:visited{color:#fff}
 .ep-body button:disabled{opacity:.55;cursor:not-allowed}.ep-body .btn.secondary{background:#0b1f3a;color:white}
 .ep-body .card,.ep-body .wf-panel{background:#fff;border-radius:18px;padding:18px;box-shadow:0 8px 22px rgba(0,0,0,.08);margin:14px 0;border:0;color:#172033}
 .ep-body .wf-card{background:white;border:1px solid #dce5df;border-radius:12px;color:#172033}.ep-body .wf-card>.wf-cta{background:transparent;padding:0;color:#2563eb}
