@@ -65444,15 +65444,14 @@ const programOptions = programsResult.rows
         font-weight:bold;
         margin-bottom:7px;
       ">
-        Program
+        Program (optional)
       </label>
 
       <select
         name="program_id"
-        required
         style="margin:0;"
       >
-        <option value="">Select Program</option>
+        <option value="">No program</option>
         ${programOptions}
       </select>
     </div>
@@ -65774,9 +65773,8 @@ app.post(
       const spaceId = Number(
         req.body.space_id
       );
-      const programId = Number(
-        req.body.program_id
-      );
+      const programId = String(req.body.program_id ?? "").trim() === ""
+        ? null : Number(req.body.program_id);
       const title = String(
         req.body.title || ""
       ).trim();
@@ -65833,11 +65831,10 @@ const photoFileName =
         organizationId <= 0 ||
         !Number.isInteger(spaceId) ||
         spaceId <= 0 ||
-        !Number.isInteger(programId) ||
-        programId <= 0
+        (programId !== null && (!Number.isInteger(programId) || programId <= 0))
       ) {
         return res.status(400).send(
-          "Valid organization, location, and program are required."
+          "Valid organization and location are required; program must be valid if selected."
         );
       }
 
@@ -66003,6 +66000,7 @@ if (
         Confirm that the selected active Program belongs
         to the selected organization.
       */
+      if (programId !== null) {
       const programResult = await q(
         `
           SELECT
@@ -66030,6 +66028,7 @@ if (
         return res.status(400).send(
           "The selected Program does not belong to this organization."
         );
+      }
       }
       /*
         When a QR placement is selected, confirm that
@@ -66668,16 +66667,15 @@ SELECT
                         font-weight:bold;
                         margin-bottom:7px;
                       ">
-                        Program
+                        Program (optional)
                       </label>
 
                       <select
                         name="program_id"
-                        required
                         style="margin:0;"
                       >
                         <option value="">
-                          Select Program
+                          No program
                         </option>
                         ${programOptions}
                       </select>
@@ -67066,9 +67064,8 @@ app.post(
       const spaceId = Number(
         req.body.space_id
       );
-      const programId = Number(
-        req.body.program_id
-      );
+      const programId = String(req.body.program_id ?? "").trim() === ""
+        ? null : Number(req.body.program_id);
       const title = String(
         req.body.title || ""
       ).trim();
@@ -67126,11 +67123,10 @@ const suggestedTermUnit = String(
         organizationId <= 0 ||
         !Number.isInteger(spaceId) ||
         spaceId <= 0 ||
-        !Number.isInteger(programId) ||
-        programId <= 0
+        (programId !== null && (!Number.isInteger(programId) || programId <= 0))
       ) {
         return res.status(400).send(
-          "Valid opportunity, organization, location, and program are required."
+          "Valid opportunity, organization and location are required; program must be valid if selected."
         );
       }
 
@@ -67268,6 +67264,7 @@ if (!allowedTermUnits.includes(suggestedTermUnit)) {
         Confirm that the selected active Program belongs
         to the selected organization.
       */
+      if (programId !== null) {
       const programResult = await q(
         `
           SELECT
@@ -67292,6 +67289,7 @@ if (!allowedTermUnits.includes(suggestedTermUnit)) {
         return res.status(400).send(
           "The selected Program does not belong to this organization."
         );
+      }
       }
       /*
         Confirm an optional QR belongs to the same
@@ -67975,9 +67973,20 @@ app.get(
             "giving"
         );
 
+      const unassignedPublic = (await q(`
+        SELECT EXISTS (
+          SELECT 1 FROM organization_opportunities oo
+          JOIN spaces s ON s.id=oo.space_id AND s.organization_id=oo.organization_id
+          WHERE oo.organization_id=$1 AND oo.program_id IS NULL
+            AND COALESCE(oo.is_active,true)=true AND oo.status='Available'
+            AND COALESCE(s.is_archived,false)=false
+            AND (oo.available_from IS NULL OR oo.available_from<=CURRENT_DATE)
+            AND (oo.available_until IS NULL OR oo.available_until>=CURRENT_DATE)
+        ) AS available
+      `, [organization.id])).rows[0]?.available;
       const showAllPrograms =
-        requestedProgramValue.toLowerCase() ===
-        "all";
+        requestedProgramValue.toLowerCase() === "all" ||
+        (!selectedProgram && commercePrograms.length === 0 && givingPrograms.length === 0);
 
       const showLocations =
         showAllPrograms ||
@@ -68956,7 +68965,7 @@ margin-top:10px;
               !showLocations
                 ? `
                   ${
-                    programCards
+                    (programCards || unassignedPublic)
                       ? `
                         <section class="marketplace-section">
                           <div class="marketplace-section-heading">
@@ -68979,6 +68988,7 @@ margin-top:10px;
 
                           <div class="public-location-grid">
                             ${programCards}
+                            ${unassignedPublic ? `<a class="marketplace-card" href="/advertise/${encodeURIComponent(organization.slug)}?program_id=all" style="text-decoration:none;color:inherit;padding:24px;"><h3>All Opportunities</h3><p>Browse available sponsorships by location, including those without a program.</p></a>` : ""}
                           </div>
                         </section>
                       `

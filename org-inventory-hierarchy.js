@@ -51,7 +51,7 @@ module.exports = function installOrgInventoryHierarchy(
 
       const programs = programsResult.rows;
       const requestedProgramId = Number(req.query.program_id);
-      const selectedProgramId =
+      const selectedProgramId = req.query.program_id === "unassigned" ? "unassigned" :
         Number.isInteger(requestedProgramId) &&
         requestedProgramId > 0 &&
         programs.some(p => Number(p.id) === requestedProgramId)
@@ -101,7 +101,9 @@ module.exports = function installOrgInventoryHierarchy(
       const params = [organizationId, allowedLocationIds];
       let where = "";
 
-      if (selectedProgramId) {
+      if (selectedProgramId === "unassigned") {
+        where += " AND oo.program_id IS NULL";
+      } else if (selectedProgramId) {
         params.push(selectedProgramId);
         where += " AND oo.program_id=$" + params.length;
       }
@@ -295,12 +297,11 @@ module.exports = function installOrgInventoryHierarchy(
         const groups = new Map();
 
         opportunities.forEach(item => {
-          const key = Number(item.program_id || 0);
-          if (!key) return;
+          const key = item.program_id == null ? "unassigned" : Number(item.program_id);
           if (!groups.has(key)) {
             groups.set(key,{
               id:key,
-              name:item.program_name || "Other",
+              name:item.program_name || "No program",
               items:[]
             });
           }
@@ -334,7 +335,7 @@ module.exports = function installOrgInventoryHierarchy(
         }).join("");
       } else if (!selectedLocationId) {
         const selectedProgram = programs.find(p => Number(p.id) === selectedProgramId);
-        heading = selectedProgram ? selectedProgram.name : "Events";
+        heading = selectedProgramId === "unassigned" ? "No program" : selectedProgram ? selectedProgram.name : "Events";
         subheading = "Choose an actual event to manage the sponsorship opportunities inside it.";
         breadcrumb =
           '<a href="/org-marketplace?organization_id=' + organizationId + '" style="color:#176b3a;text-decoration:none;font-weight:bold;">Advertising Inventory</a>' +

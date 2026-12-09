@@ -127,6 +127,28 @@ test('native workflow keeps organization roles, plan ownership and linked report
     }
    }finally{await q('ROLLBACK');}
   });
+  if(process.env.VIVID_ENTERPRISE_PORTAL==='sandbox-replacement-v1')await t.test('sponsorship can be created and edited without a program',async()=>{
+   await q('BEGIN');
+   try{
+    const title='Optional program sponsorship';
+    const page=await request('/org-opportunity/new'+base+'&space_id='+f.loc,cookies['owner-a']);
+    assert.equal(page.status,200);
+    const html=await page.text();assert.match(html,/Program \(optional\)/);assert.match(html,/<option value="">No program<\/option>/);
+    assert.doesNotMatch(html,/<select\s+name="program_id"\s+required/);
+    const body={organization_id:f.org,space_id:f.loc,program_id:'',title,category:'Athletics',description:'Synthetic test',price:1000,pricing_unit:'Per Year',suggested_term_length:1,suggested_term_unit:'Years',status:'Available',display_order:1};
+    const post=async(route,fields)=>{const form=new FormData();for(const [key,value] of Object.entries(fields))form.append(key,String(value));return fetch(origin+route,{method:'POST',redirect:'manual',headers:{cookie:cookies['owner-a'],'x-forwarded-proto':'https'},body:form});};
+    const created=await post('/org-opportunity/new',body);assert.equal(created.status,302,await created.text());
+    const record=(await q('SELECT id,program_id FROM organization_opportunities WHERE organization_id=$1 AND title=$2',[f.org,title])).rows[0];
+    assert.ok(record);assert.equal(record.program_id,null);
+    const listing=await request('/org-marketplace'+base,cookies['owner-a']);assert.match(await listing.text(),/program_id=unassigned/);
+    const location=await request('/org-marketplace'+base+'&program_id=unassigned&location_id='+f.loc,cookies['owner-a']);assert.match(await location.text(),/Optional program sponsorship/);
+    const slug=(await q('SELECT slug FROM organizations WHERE id=$1',[f.org])).rows[0].slug;
+    const publicRoot=await request('/advertise/'+slug);assert.equal(publicRoot.status,200);assert.match(await publicRoot.text(),/All Opportunities/);
+    const publicLocation=await request('/advertise/'+slug+'/location/'+f.loc+'?program_id=all');assert.equal(publicLocation.status,200);assert.match(await publicLocation.text(),/Optional program sponsorship/);
+    const updated=await post('/org-opportunity/edit/'+record.id,{...body,title:title+' edited'});assert.equal(updated.status,302,await updated.text());
+    const saved=(await q('SELECT title,program_id FROM organization_opportunities WHERE id=$1',[record.id])).rows[0];assert.equal(saved.program_id,null);assert.equal(saved.title,title+' edited');
+   }finally{await q('ROLLBACK');}
+  });
   await t.test('anonymous Revenue Pipeline requests fail as access denials without querying another organization',async()=>{
    for(const suffix of ['',base,'?organization_id='+f.foreignOrg]){
     const r=await request('/org-revenue-pipeline'+suffix);
