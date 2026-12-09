@@ -65030,7 +65030,7 @@ app.get(
       const photoResult = await q(`
         SELECT
           photo_data,
-          photo_mime_type
+          photo_mime_type, stock_artwork_key
 
         FROM organization_opportunities
 
@@ -65044,6 +65044,13 @@ app.get(
 
       const photo =
         photoResult.rows[0];
+
+      const currentStock = photo && sponsorshipArtwork.currentStockPhoto(photo);
+      if (currentStock) {
+        res.set("Content-Type", "image/png");
+        res.set("Cache-Control", "public, no-cache");
+        return res.send(currentStock);
+      }
 
       if (!photo?.photo_data) {
         return res
@@ -65061,7 +65068,7 @@ app.get(
         "public, max-age=86400"
       );
 
-      return res.send(photo.photo_data);
+      return res.send(Buffer.from(photo.photo_data));
 
     } catch (err) {
       console.error(

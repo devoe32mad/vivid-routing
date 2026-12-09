@@ -174,10 +174,16 @@ test('native workflow keeps organization roles, plan ownership and linked report
     const link='/advertise/'+slug+'/location/'+f.loc+'/opportunity/'+r.id;
     const detail=await request(link);assert.equal(detail.status,200);const d=await detail.text();assert.match(d,/More Than a Sponsorship/);assert.match(d,/Available with Performance/);assert.match(d,/Scan for a special deal!/);assert.match(d,/Illustrative stock artwork/);assert.match(d,/Non-scannable sample QR/);
     const photo=await request('/org-opportunity/'+r.id+'/photo');assert.equal(photo.status,200);assert.match(photo.headers.get('content-type'),/image\/png/);
-    const kept=await post('/org-opportunity/edit/'+r.id,{...fields,sponsorship_image_source:'keep',qr_cta:'Updated offer'});assert.equal(kept.status,302,await kept.text());const k=await row();assert.equal(k.qr_cta,'Updated offer');assert.deepEqual(k.photo_data,r.photo_data);
+    // Old stock bytes remain in the database, but the selected stock asset updates automatically.
+    const oldStock=Buffer.from('old illustrative stock');await q('UPDATE organization_opportunities SET photo_data=$2 WHERE id=$1',[r.id,oldStock]);
+    const refreshed=await request('/org-opportunity/'+r.id+'/photo');assert.equal(refreshed.status,200);assert.ok(Buffer.from(await refreshed.arrayBuffer()).equals(Buffer.from(r.photo_data)), "refreshed stock matches current stock bytes");
+    assert.deepEqual(Buffer.from((await row()).photo_data),oldStock,'artwork refresh does not rewrite inventory');
+    await q('UPDATE organization_opportunities SET photo_data=$2 WHERE id=$1',[r.id,r.photo_data]);
+    const kept=await post('/org-opportunity/edit/'+r.id,{...fields,sponsorship_image_source:'keep',qr_cta:'Updated offer'});assert.equal(kept.status,302,await kept.text());const k=await row();assert.equal(k.qr_cta,'Updated offer');assert.ok(Buffer.from(k.photo_data).equals(Buffer.from(r.photo_data)), "keeping photo preserves bytes");
     const bytes=require('node:fs').readFileSync(path.join(__dirname,'../assets/sponsorship-stock/fence.png'));
     const uploaded=await post('/org-opportunity/edit/'+r.id,{...fields,advertising_type:'fence',sponsorship_image_source:'upload'},bytes);assert.equal(uploaded.status,302,await uploaded.text());
-    const u=await row();assert.equal(u.stock_artwork_key,null);assert.equal(u.advertising_type,'fence');assert.deepEqual(Buffer.from(u.photo_data),bytes);
+    const u=await row();assert.equal(u.stock_artwork_key,null);assert.equal(u.advertising_type,'fence');assert.ok(Buffer.from(u.photo_data).equals(bytes), "custom upload bytes saved");
+    const customPhoto=await request('/org-opportunity/'+r.id+'/photo');assert.ok(Buffer.from(await customPhoto.arrayBuffer()).equals(bytes),'uploaded photo remains authoritative');
     const custom=await request(link);assert.doesNotMatch(await custom.text(),/Illustrative stock artwork — actual placement may differ/);
     const digital=await post('/org-opportunity/edit/'+r.id,{...fields,advertising_type:'web',sponsorship_image_source:'keep'});assert.equal(digital.status,302,await digital.text());const digitalHtml=await(await request(link)).text();assert.match(digitalHtml,/More Than a Sponsorship/);assert.doesNotMatch(digitalHtml,/Non-scannable sample QR/);
    }finally{await q('ROLLBACK');}
