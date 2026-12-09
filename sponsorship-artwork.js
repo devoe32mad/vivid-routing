@@ -45,4 +45,9 @@ function benefits(record,experience) {
     (record.advertising_type && qrApplicable(record.advertising_type)?artwork(record.advertising_type,record.qr_cta):"")+
     '<section style="margin:18px 0;padding:16px;border:1px solid #dbe5dd;border-radius:12px;background:#f4f8f5;color:#24382c"><h3 style="margin:0 0 8px;color:#17482f">More Than a Sponsorship</h3><p>Connect physical advertising to measurable digital marketing with the Vivid Advertiser Portal.</p><strong>Basic</strong><ul><li>Dynamic QR code where applicable and scan reporting.</li></ul><strong>Available with Performance</strong><ul><li>Change deals, offers and destinations as often as you like without replacing your physical advertisement.</li><li>Track clicks, engagement and measurable conversions.</li><li>Performance Insights and downloadable reports.</li><li>Create, schedule and manage campaigns; connect supported online marketing channels through Marketing Manager.</li></ul><small>Features depend on your selected plan, placement and connected integrations. No subscription is changed by this listing.</small></section>';
 }
-module.exports={enabled,types,fields,uploadForm,benefits};
+function marketplaceImage(record) {
+  if(record.has_photo) return "/org-opportunity/"+Number(record.id)+"/photo";
+  if(!enabled) return "";
+  return stockUrl(record.stock_artwork_key || record.advertising_type);
+}
+module.exports={enabled,types,fields,uploadForm,benefits,marketplaceImage};
