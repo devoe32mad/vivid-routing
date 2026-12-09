@@ -68,7 +68,16 @@ async function verifyEntry(origin) {
     const organizationId=new URL(destination,origin).searchParams.get('organization_id');
     const builder=await request('/org-campaign-builder?organization_id='+organizationId);
     if(builder.response.status!==200||!builder.html.includes('data-campaign-builder="review-reference"')||!builder.html.includes('Choose from your inventory')||builder.html.includes('aria-label="Campaign steps"'))throw Error('Campaign Builder is not the reviewed sponsor workspace.');
-    checks.push({role,overview:overview.response.status,refresh:refresh.response.status,builder:builder.response.status});
+    const advertisers=await request('/org-advertisers?organization_id='+organizationId);
+    const campaignLink=[...advertisers.html.matchAll(/<a\b[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)].find(m=>m[1].startsWith('/org-active-campaigns?')&&m[2].includes('Active Campaigns'));
+    if(advertisers.response.status!==200||!campaignLink)throw Error('Active Campaigns card does not open the campaign list.');
+    const campaigns=await request(campaignLink[1].replaceAll('&amp;','&'));
+    if(campaigns.response.status!==200||!campaigns.html.includes('data-active-campaigns'))throw Error('Active campaign list is unavailable.');
+    for(const match of campaigns.html.matchAll(/data-campaign-id="\d+" href="([^"]+)"/g)){
+      const campaign=await request(match[1].replaceAll('&amp;','&'));
+      if(campaign.response.status!==200||!campaign.html.includes('Back to Active Campaigns'))throw Error('Active campaign detail cannot be opened.');
+    }
+    checks.push({role,overview:overview.response.status,refresh:refresh.response.status,builder:builder.response.status,campaigns:campaigns.response.status});
   }
   // Clean up the final synthetic verification session through native logout.
   await request('/org-logout');

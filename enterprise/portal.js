@@ -34,6 +34,7 @@ function items(scope) {
 }
 
 function activePath(pathname) {
+  if (/^\/org-(?:active-campaigns|campaign\/)/.test(pathname)) return '/org-advertisers';
   if (/^\/org-location(?:s|\/)/.test(pathname)) return '/org-locations';
   if (/^\/org-(?:marketplace|opportunit)/.test(pathname)) return '/org-marketplace';
   if (/^\/org-(?:campaign|sponsor-discovery|sponsor-candidate|sponsor-search)/.test(pathname)) return '/org-campaign-builder';

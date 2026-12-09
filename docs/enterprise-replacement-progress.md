@@ -136,3 +136,24 @@ was the private app commit pin. Deployed logs confirm native owner/manager/reade
 sessions each opened and refreshed the reference Overview and opened the reviewed
 Campaign Builder with HTTP 200. Invitation mode remains manual; no invitation
 was resent. Production was not changed.
+
+## December 9: Active Campaigns drill-down
+
+The Advertisers summary linked Active Campaigns to Performance Insights. With
+the replacement enabled it now opens `/org-active-campaigns`, showing one
+clickable card per campaign ID and carrying organization, location and dates.
+The summary count and list share the native advertiser relationship selection,
+so duplicate advertiser names cannot duplicate the overall campaign count.
+Each card opens the existing native campaign detail with a Back to Active
+Campaigns link. Campaign detail existence, events and placement queries now
+respect the authenticated organization and permitted/selected locations.
+No advertiser portal, campaign data or production infrastructure was changed.
+
+Validation: 16 automated HTTP checks passed with the replacement enabled
+(production composition for role checks plus the private invitation composition),
+and 10 passed with it disabled. Checks covered five roles, duplicate campaign
+names, multiple placements, restricted locations, cross-organization requests,
+archived campaigns, date filters, an empty list and return navigation. Invitation
+mail was captured locally; no real email was sent. Private startup verification
+also follows the Advertisers card, campaign list and each visible campaign detail
+for administrator, location manager and read-only sessions before readiness.

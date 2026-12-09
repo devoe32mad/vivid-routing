@@ -46,6 +46,63 @@ test('native workflow keeps organization roles, plan ownership and linked report
   const hidden=html=>Object.fromEntries([...html.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)"/g)].map(m=>[m[1],m[2]]));
   const financial=async()=>({contracts:(await q('SELECT id,total_contract_value,status FROM contracts ORDER BY id')).rows,events:(await q('SELECT count(*)::int n FROM events')).rows,qr:(await q('SELECT count(*)::int n FROM qr_codes')).rows,responsibility:(await q('SELECT * FROM organization_responsibility ORDER BY organization_id,dataset,root_kind,root_id')).rows});
   const financialBefore=await financial();
+  if(process.env.VIVID_ENTERPRISE_PORTAL==='sandbox-replacement-v1')await t.test('Active Campaigns card opens scoped campaign cards and native details',async()=>{
+   await q('BEGIN');
+   try{
+    await q("UPDATE spaces SET created_at='2026-10-01' WHERE id=ANY($1::int[])",[[f.loc,f.hiddenLoc,f.foreignLoc]]);
+    const create=async(name,locations,archived=false)=>{
+     const cid=(await q("INSERT INTO campaigns(name,advertiser,created_at,start_date,is_archived) VALUES($1,'Campaign test advertiser','2026-10-01','2026-10-01',$2) RETURNING id",[name,archived])).rows[0].id;
+     for(const lid of locations){
+      const qr=(await q("INSERT INTO qr_codes(space_id,name,created_at) VALUES($1,$2,'2026-10-01') RETURNING id",[lid,'Placement '+lid+' for '+cid])).rows[0].id;
+      await q("INSERT INTO qr_campaigns(qr_id,campaign_id,assigned_at,started_at) VALUES($1,$2,'2026-10-01','2026-10-01')",[qr,cid]);
+     }
+     return cid;
+    };
+    const visible=await create('Matching campaign name',[f.loc]),duplicate=await create('Matching campaign name',[f.loc]);
+    const shared=await create('Shared campaign',[f.loc,f.hiddenLoc]);
+    const hidden=await create('Restricted campus campaign',[f.hiddenLoc]);
+    const foreign=await create('Foreign campaign',[f.foreignLoc]);
+    const archived=await create('Archived campaign',[f.loc],true);
+    const period='&from=2026-11-01&to=2026-12-08';
+    const ids=html=>[...html.matchAll(/data-campaign-id="(\d+)"/g)].map(m=>Number(m[1])).sort((a,b)=>a-b);
+    for(const name of ['owner-a','manager-a','reader-a','platform','platform-admin']){
+     const selected=base+'&location_id='+f.loc+period;
+     const advertisers=await request('/org-advertisers'+selected,cookies[name]);assert.equal(advertisers.status,200);
+     const html=await advertisers.text();
+     const link=[...html.matchAll(/<a\b[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)].find(m=>m[2].includes('Active Campaigns')&&m[1].includes('/org-active-campaigns'));
+     assert.ok(link,name+' Active Campaigns card links to campaign list');
+     const target=new URL(link[1].replaceAll('&amp;','&'),'https://example.invalid');
+     assert.equal(target.searchParams.get('organization_id'),String(f.org));assert.equal(target.searchParams.get('location_id'),String(f.loc));
+     assert.equal(target.searchParams.get('from'),'2026-11-01');assert.equal(target.searchParams.get('to'),'2026-12-08');
+     const r=await request(target.pathname+target.search,cookies[name]);assert.equal(r.status,200);
+     const listing=await r.text();assert.deepEqual(ids(listing),[visible,duplicate,shared]);assert.match(listing,/3 campaigns/);
+     assert.doesNotMatch(listing,/Restricted campus campaign|Foreign campaign|Archived campaign/);
+     assert.doesNotMatch(listing.match(/<section class="sr-grid" data-active-campaigns[\s\S]*?<\/section>/)[0],/Synthetic restricted campus/);
+     const cards=[...listing.matchAll(/data-campaign-id="(\d+)" href="([^"]+)"/g)];
+     for(const [,cid,href] of cards){
+      assert.ok(href.startsWith('/org-campaign/'+cid+'?'));
+      const detail=await request(href.replaceAll('&amp;','&'),cookies[name]);assert.equal(detail.status,200,name+' campaign detail');
+      const content=await detail.text();assert.match(content,/Back to Active Campaigns/);assert.doesNotMatch(content,/Synthetic restricted campus|Synthetic Campus B/);
+      const back=content.match(/href="([^"]+)"[^>]*>\s*Back to Active Campaigns/);assert.ok(back);
+      assert.deepEqual(ids(await(await request(back[1].replaceAll('&amp;','&'),cookies[name])).text()),[visible,duplicate,shared]);
+     }
+    }
+    for(const name of ['manager-a','reader-a']){
+     assert.deepEqual(ids(await(await request('/org-active-campaigns'+base+period,cookies[name])).text()),[visible,duplicate,shared]);
+     assert.equal((await request('/org-campaign/'+hidden+base,cookies[name])).status,404);
+     assert.equal((await request('/org-active-campaigns'+base+'&location_id='+f.hiddenLoc,cookies[name])).status,403);
+    }
+    assert.deepEqual(ids(await(await request('/org-active-campaigns'+base+period,cookies['owner-a'])).text()),[visible,duplicate,shared,hidden]);
+    assert.equal((await request('/org-campaign/'+foreign+base,cookies['owner-a'])).status,404);
+    assert.equal((await request('/org-active-campaigns?organization_id='+f.foreignOrg,cookies['owner-a'])).status,403);
+    assert.equal((await request('/org-active-campaigns'+base)).status,403);
+    assert.equal((await request('/org-active-campaigns'+base,sponsor)).status,403);
+    assert.equal((await request('/org-active-campaigns'+base+'&from=2026-02-31',cookies['owner-a'])).status,400);
+    assert.equal((await request('/org-active-campaigns'+base+'&from=2026-12-10&to=2026-12-01',cookies['owner-a'])).status,400);
+    const empty=await request('/org-active-campaigns'+base+'&from=2025-01-01&to=2025-01-31',cookies['owner-a']);assert.equal(empty.status,200);assert.match(await empty.text(),/No active campaigns match/);
+   }finally{await q('ROLLBACK');}
+   assert.deepEqual(await financial(),financialBefore);
+  });
   await t.test('anonymous Revenue Pipeline requests fail as access denials without querying another organization',async()=>{
    for(const suffix of ['',base,'?organization_id='+f.foreignOrg]){
     const r=await request('/org-revenue-pipeline'+suffix);
