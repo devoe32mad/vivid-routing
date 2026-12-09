@@ -77,5 +77,5 @@ async function start(){
  process.once('SIGTERM',()=>server.close(()=>pool.end().then(()=>process.exit(0))));
  console.log(JSON.stringify({format:'native-invitation-test-ready',request:fixture.request,mode:process.env.INVITATION_TEST_MODE,synthetic:true}));
 }
-if(require.main===module)start().catch(()=>{console.error('Private invitation startup failed; inspect configuration and receipt before retrying.');process.exitCode=1;});
+if(require.main===module)start().catch(error=>{console.error('Private invitation startup failed:',error?.name||'Error',error?.code||'',String(error?.stack||'').split('\n').filter(line=>/^\s+at /.test(line)).slice(0,5).join('\n'));process.exitCode=1;});
 module.exports={start,approveFixture,compose,mountReview};
