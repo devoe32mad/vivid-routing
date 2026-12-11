@@ -175,3 +175,11 @@ Private startup verification follows the inventory Marketplace button for all
 three review roles. Browser screenshot verification was unavailable locally
 because the Chromium binary was missing and its download was blocked; the CSS
 fix was checked against the rendered markup and conflicting selectors.
+
+## December 11: Campaign Builder outreach and CRM
+- The original reference layout, inventory selection, sponsor search, saved plans, match tabs and onboarding links stay in place.
+- Each plan stores independent initial outreach (review first or automatic after explicit review) and follow-up (manual or automatic) preferences. The default is review first/manual, with one optional follow-up after 3, 5, 7 or 14 days.
+- Reviewed plans create or retain one scoped CRM opportunity and follow-up task regardless of CRM visibility. No initial delivery on draft save; existing CRM stages and responsibility are retained unless an initial simulated receipt advances a new/reviewed stage to Contacted.
+- Only the explicitly injected synthetic adapter plus the isolated database marker can create simulated receipts. There is no email transport in this module. A private-only timer processes due follow-ups. Recording a response stops follow-ups; progressed/closed sponsors, inactive owners, unavailable placements and changed facts block delivery. The preview can test a scheduled follow-up immediately. No real sponsor outreach, payment or contract creation is enabled.
+- Additive migration stores preferences and delivery receipts separately from existing plan, advertiser, inventory and financial records. Production migration code is reviewed in disposable tests only; no production deployment or database action.
+- Remaining launch work: verified real provider delivery and inbound-reply/opt-out handling, live discovery integration, multi-placement packages and advertiser Marketing Manager/Performance Insights acceptance.

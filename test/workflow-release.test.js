@@ -11,17 +11,17 @@ test('production plan is read-only; rehearsal rolls back; apply and repeat prese
  const f=await nativeFixture();
  try{
   const before=await capture(f.pool);
-  const plan=await release.run(f.pool);assert.equal(plan.pending.length,3);
+  const plan=await release.run(f.pool);assert.equal(plan.pending.length,4);
   assert.equal((await f.query("SELECT to_regclass('vivid_workflow_migrations') ledger")).rows[0].ledger,null);
-  const rehearsal=await release.run(f.pool,{mode:'rehearse'});assert.equal(rehearsal.committed,false);assert.equal(rehearsal.applied.length,3);
+  const rehearsal=await release.run(f.pool,{mode:'rehearse'});assert.equal(rehearsal.committed,false);assert.equal(rehearsal.applied.length,4);
   assert.equal((await f.query("SELECT to_regclass('vivid_workflow_migrations') ledger")).rows[0].ledger,null);
   for(let i=0;i<2;i++){
-   const result=await release.run(f.pool,{mode:'apply'});assert.equal(result.changed.length,i===0?3:0);
+   const result=await release.run(f.pool,{mode:'apply'});assert.equal(result.changed.length,i===0?4:0);
    assert.equal(compare(before,await capture(f.pool)).matches,true);
    for(const table of release.MIGRATIONS.flatMap(m=>m.tables))assert.equal((await f.query('SELECT count(*)::int n FROM '+table)).rows[0].n,0);
   }
   assert.deepEqual((await release.run(f.pool)).pending,[]);
-  assert.equal((await f.query('SELECT count(*)::int n FROM vivid_workflow_migrations')).rows[0].n,3);
+  assert.equal((await f.query('SELECT count(*)::int n FROM vivid_workflow_migrations')).rows[0].n,4);
  }finally{await f.db.close();}
 });
 

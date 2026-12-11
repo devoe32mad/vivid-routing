@@ -74,7 +74,13 @@ async function start(){
   }
   ready=true;
  }catch(error){await new Promise(resolve=>server.close(resolve));await pool.end();throw error;}
- process.once('SIGTERM',()=>server.close(()=>pool.end().then(()=>process.exit(0))));
+ const outreach=require('../workflow/outreach'),simulation=require('./discovery-provider').create(q).outreach;
+ let processing=false;
+ const runFollowUps=async()=>{if(processing||!ready)return;processing=true;try{
+  await require('../workflow/routes').transaction(pool,query=>outreach.runDue(query,simulation));
+ }catch(error){console.error('Private follow-up simulation check failed:',error?.code||error?.name||'Error');}finally{processing=false;}};
+ const timer=setInterval(runFollowUps,30000);timer.unref();
+ process.once('SIGTERM',()=>{clearInterval(timer);server.close(()=>pool.end().then(()=>process.exit(0)));});
  console.log(JSON.stringify({format:'native-invitation-test-ready',request:fixture.request,mode:process.env.INVITATION_TEST_MODE,synthetic:true}));
 }
 if(require.main===module)start().catch(error=>{console.error('Private invitation startup failed:',error?.name||'Error',error?.code||'',String(error?.stack||'').split('\n').filter(line=>/^\s+at /.test(line)).slice(0,5).join('\n'));process.exitCode=1;});

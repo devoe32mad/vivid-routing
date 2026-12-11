@@ -5,7 +5,8 @@ const LEDGER='vivid_workflow_migrations';
 const MIGRATIONS=Object.freeze([
  {id:'001-workflow-settings',sql:require('../workflow/schema').sql,tables:['organization_workflow_settings','organization_workflow_settings_audit']},
  {id:'002-campaign-plans',sql:require('../workflow/campaign-schema').sql,tables:['organization_campaign_plans','organization_campaign_plan_activity']},
- {id:'003-sponsor-discovery',sql:require('../workflow/discovery-schema').sql,tables:['organization_sponsor_searches','organization_sponsor_candidates','organization_outreach_proposals']}
+ {id:'003-sponsor-discovery',sql:require('../workflow/discovery-schema').sql,tables:['organization_sponsor_searches','organization_sponsor_candidates','organization_outreach_proposals']},
+ {id:'004-campaign-outreach',sql:require('../workflow/outreach-schema').sql,tables:['organization_campaign_outreach','organization_campaign_outreach_receipts']}
 ].map(m=>({...m,checksum:hash(m.sql)})));
 const FORBIDDEN=['vivid_synthetic_staging','vivid_staging_schema_migrations','pilot_workspace'];
 const NATIVE_TABLES=require('./read-only-audit').TABLES;

@@ -65,6 +65,7 @@ async function bootstrap(pool, prepared) {
     await require('../workflow/schema').apply(client);
     await require('../workflow/campaign-schema').apply(client);
     await require('../workflow/discovery-schema').apply(client);
+    await require('../workflow/outreach-schema').apply(client);
     // Native contract detail already reads this table. Create its existing
     // schema in the synthetic database without running the demo seed routine.
     await client.query(require('../sponsorship-operations').SCHEMA);

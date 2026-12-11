@@ -1,0 +1,104 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {PGlite}=require('@electric-sql/pglite'),express=require('express'),session=require('express-session');
+const {prepare}=require('../staging/prepare'),{bootstrap}=require('../staging/start'),{mount,transaction}=require('../workflow/routes');
+const outreach=require('../workflow/outreach'),campaign=require('../workflow/campaign-store');
+const hidden=html=>Object.fromEntries([...html.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)"/g)].map(m=>[m[1],m[2]]));
+test('manual and automatic outreach/follow-up are independent; CRM stays populated and simulated delivery is idempotent',async()=>{
+ const db=new PGlite(),q=(s,p)=>p?db.query(s,p):db.exec(s).then(a=>a.at(-1)),client={query:q,release(){}},pool={connect:async()=>client};
+ const old=process.env.STAGING_QA_PASSWORD;process.env.STAGING_QA_PASSWORD='outreach-synthetic-password-'.repeat(3);let server;
+ try{
+ await bootstrap(pool,prepare(require('node:path').resolve(__dirname,'..')));const f=await require('../staging/workflow-fixtures').seed(pool);
+ const provider=require('../staging/discovery-provider').create(q);
+ const app=express();app.use(express.urlencoded({extended:false}));app.use(session({secret:'test-only',resave:false,saveUninitialized:false}));
+ app.get('/fixture/:name',(req,res)=>{const n=req.params.name;req.session.orgUser={id:f.users[n],organization_id:n==='owner-b'?f.foreignOrg:f.org};res.send('ok');});
+ mount(app,{q,pool,providers:provider});
+ server=await new Promise(r=>{const s=app.listen(0,'127.0.0.1',()=>r(s));});const origin='http://127.0.0.1:'+server.address().port,cookies={};
+ for(const n of ['owner-a','owner-b','reader-a']){const r=await fetch(origin+'/fixture/'+n);await r.text();cookies[n]=r.headers.getSetCookie().map(c=>c.split(';')[0]).join('; ');}
+ const get=async(path,n='owner-a')=>fetch(origin+path,{headers:{cookie:cookies[n]},redirect:'manual'});
+ const post=async(path,body,n='owner-a')=>fetch(origin+path,{method:'POST',redirect:'manual',headers:{cookie:cookies[n],'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams(body)});
+ const base='?organization_id='+f.org;
+ await q('INSERT INTO organization_workflow_settings(organization_id,crm_enabled) VALUES($1,false)',[f.org]);
+ const record=async id=>(await q('SELECT p.*,m.outreach_mode,m.follow_up_mode,m.follow_up_days,m.initial_simulated_at,m.follow_up_due_at,m.follow_up_simulated_at,m.stopped_at,m.stop_reason FROM organization_campaign_plans p JOIN organization_campaign_outreach m ON m.plan_id=p.id WHERE p.id=$1',[id])).rows[0];
+ const deliveries=async id=>(await q('SELECT kind,mode FROM organization_campaign_outreach_receipts WHERE plan_id=$1 ORDER BY id',[id])).rows;
+ const planValues=(html,a,mode,follow)=>({...hidden(html),owner_user_id:f.users['owner-a'],quoted_price:'1000.00',estimated_total:'1000.00',pricing_unit:'Per Year',term_length:1,term_unit:'Years',recipient_email:'sponsor-'+a+'@example.invalid',email_subject:'Synthetic reviewed placement',email_body:'Synthetic test only.',due_date:'',action:'review',confirm_review:'yes',outreach_mode:mode,follow_up_mode:follow,follow_up_days:'5'});
+ const plans=[];
+ for(const [mode,follow] of [['review','manual'],['review','automatic'],['automatic','manual'],['automatic','automatic']]){
+  const a=(await q("INSERT INTO advertisers(organization_id,name,account_owner_user_id) VALUES($1,$2,$3) RETURNING id",[f.org,'Synthetic '+mode+' '+follow,f.users['owner-a']])).rows[0].id;
+  const path='/org-campaign-builder/new'+base+'&inventory_id='+f.inventory+'&advertiser_id='+a;
+  const html=await(await get(path)).text();assert.match(html,/Initial outreach/);assert.match(html,/Automatic follow-up/);assert.match(html,/all delivery is simulated/);
+  const body=planValues(html,a,mode,follow);
+  // A draft, even with both automatic options selected, cannot create a receipt or CRM link.
+  const created=await post('/org-campaign-plans'+base,{...body,action:'draft'});assert.equal(created.status,303,await created.text());const planPath=created.headers.get('location');
+  let p=(await q('SELECT * FROM organization_campaign_plans WHERE advertiser_id=$1 AND inventory_id=$2',[a,f.inventory])).rows[0];
+  assert.equal(p.sales_opportunity_id,null);assert.deepEqual(await deliveries(p.id),[]);
+  const editHtml=await(await get(planPath)).text();
+  const reviewed=await post('/org-campaign-plans/'+p.id+base,{...body,...hidden(editHtml),action:'review',confirm_review:'yes'});
+  assert.equal(reviewed.status,303,await reviewed.text());p=await record(p.id);
+  assert.ok(p.sales_opportunity_id&&p.task_id,'reviewed plan always links CRM and follow-up task even when CRM is hidden');
+  assert.equal(p.outreach_mode,mode);assert.equal(p.follow_up_mode,follow);assert.equal(Boolean(p.initial_simulated_at),mode==='automatic');
+  assert.equal(Boolean(p.follow_up_due_at),mode==='automatic'&&follow==='automatic');
+  const expected=mode==='automatic'?'Contacted':'Reviewed';
+  assert.equal((await q('SELECT sales_stage FROM advertiser_sales_opportunities WHERE id=$1',[p.sales_opportunity_id])).rows[0].sales_stage,expected);
+  assert.deepEqual(await deliveries(p.id),mode==='automatic'?[{kind:'initial',mode:'simulation'}]:[]);
+  plans.push({p,body,path:planPath});
+ }
+ // CRM is hidden from the sponsor workspace, not deleted.
+ const crm=await(await get('/org-sponsors'+base)).text();assert.match(crm,/CRM is off/);assert.doesNotMatch(crm,/<h2>Sales stages/);
+ const action=async(item,name,n='owner-a')=>{
+  const p=await record(item.p.id),html=await(await get(item.path,n)).text();
+  return post('/org-campaign-plans/'+p.id+'/outreach'+base,{...hidden(html),action:name,version:p.version,confirm:'yes'},n);
+ };
+ // Manual initial outreach may be reviewed and simulated separately.
+ assert.equal((await action(plans[0],'initial')).status,303);assert.equal((await action(plans[0],'initial')).status,303);
+ assert.deepEqual(await deliveries(plans[0].p.id),[{kind:'initial',mode:'simulation'}]);assert.equal((await record(plans[0].p.id)).follow_up_due_at,null);
+ assert.equal((await action(plans[0],'follow_up')).status,303);assert.equal((await action(plans[0],'follow_up')).status,303);
+ assert.deepEqual(await deliveries(plans[0].p.id),[{kind:'initial',mode:'simulation'},{kind:'follow_up',mode:'simulation'}]);
+ assert.equal((await action(plans[1],'initial')).status,303);assert.ok((await record(plans[1].p.id)).follow_up_due_at);
+ // Response stops the scheduled follow-up; another automatic plan proceeds when its interval elapses.
+ assert.equal((await action(plans[1],'response')).status,303);assert.ok((await record(plans[1].p.id)).stopped_at);
+ assert.equal((await action(plans[1],'test_due')).status,409);
+ const now=new Date(Date.now()+6*86400000);
+ assert.equal(await transaction(pool,query=>outreach.runDue(query,provider.outreach,now)),1);
+ assert.equal(await transaction(pool,query=>outreach.runDue(query,provider.outreach,now)),0);
+ assert.deepEqual(await deliveries(plans[1].p.id),[{kind:'initial',mode:'simulation'}]);
+ assert.deepEqual(await deliveries(plans[2].p.id),[{kind:'initial',mode:'simulation'}]);
+ assert.deepEqual(await deliveries(plans[3].p.id),[{kind:'initial',mode:'simulation'},{kind:'follow_up',mode:'simulation'}]);
+ assert.equal((await action(plans[2],'follow_up','reader-a')).status,403);
+ assert.equal((await get(plans[2].path,'owner-b')).status,403);
+ // Re-review cannot create a duplicate delivery or duplicate CRM opportunity.
+ const item=plans[3],html=await(await get(item.path)).text();assert.match(html,/Delivery history \(simulation only\)/);
+ assert.equal((await post('/org-campaign-plans/'+item.p.id+base,{...item.body,...hidden(html),action:'review',confirm_review:'yes'})).status,303);
+ assert.equal((await record(item.p.id)).sales_opportunity_id,item.p.sales_opportunity_id);
+ assert.equal((await deliveries(item.p.id)).length,2);
+ // The disconnected production boundary cannot activate automatic delivery or commit partial changes.
+ const manual=plans[2],prior=await record(manual.p.id),manualHtml=await(await get(manual.path)).text();
+ const sample=provider.outreach;delete provider.outreach;
+ const disabled=await post('/org-campaign-plans/'+manual.p.id+base,{...manual.body,...hidden(manualHtml),action:'review',confirm_review:'yes',follow_up_mode:'automatic'});
+ assert.equal(disabled.status,400);assert.equal((await record(manual.p.id)).version,prior.version);assert.equal((await record(manual.p.id)).follow_up_mode,'manual');
+ provider.outreach=sample;
+ // Turning automatic follow-up on after the initial outreach schedules only that follow-up.
+ const enabled=await post('/org-campaign-plans/'+manual.p.id+base,{...manual.body,...hidden(manualHtml),action:'review',confirm_review:'yes',follow_up_mode:'automatic'});
+ assert.equal(enabled.status,303,await enabled.text());assert.ok((await record(manual.p.id)).follow_up_due_at);
+ const changed=await(await get(manual.path)).text();
+ assert.equal((await post('/org-campaign-plans/'+manual.p.id+base,{...manual.body,...hidden(changed),action:'review',confirm_review:'yes',follow_up_mode:'manual'})).status,303);
+ assert.equal((await record(manual.p.id)).follow_up_due_at,null);
+ assert.equal((await deliveries(manual.p.id)).length,1);
+ const ready=await(await get(manual.path)).text();
+ assert.equal((await post('/org-campaign-plans/'+manual.p.id+base,{...manual.body,...hidden(ready),action:'review',confirm_review:'yes',follow_up_mode:'automatic'})).status,303);
+ assert.equal((await action(manual,'test_due')).status,303);
+ assert.equal((await deliveries(manual.p.id)).length,2);
+ assert.equal((await action(manual,'test_due')).status,409);
+ assert.equal((await deliveries(manual.p.id)).length,2);
+ 
+ 
+ const follow=await(await get('/org-campaign-builder'+base+'&section=follow-ups')).text();assert.match(follow,/Synthetic automatic automatic/);
+ const pref=await(await get('/org-workflow-settings'+base)).text();assert.equal((await post('/org-workflow-settings'+base,{...hidden(pref),crm_enabled:'true'})).status,303);
+ const visible=await(await get('/org-sponsors'+base)).text();assert.match(visible,/Sales stages/);
+ // No live transport or sales transaction is invoked.
+ assert.equal((await q('SELECT count(*)::int n FROM contracts')).rows[0].n,0);
+ assert.equal((await q('SELECT count(*)::int n FROM events')).rows[0].n,0);
+ assert.equal((await q("SELECT count(*)::int n FROM organization_campaign_outreach_receipts WHERE mode<>'simulation'")).rows[0].n,0);
+ await assert.rejects(transaction(pool,query=>outreach.runDue(query,undefined,now)),/not connected/);
+ }finally{if(server)await new Promise(r=>server.close(r));await db.close();if(old===undefined)delete process.env.STAGING_QA_PASSWORD;else process.env.STAGING_QA_PASSWORD=old;}
+});
