@@ -586,5 +586,31 @@ test('native workflow keeps organization roles, plan ownership and linked report
    await q("UPDATE users SET role='super_admin' WHERE id=$1",[f.users.platform]);
    assert.equal((await request('/org-sales-reps'+base,cookies.platform)).status,200,'Restored active access still works');
   });
+  if(process.env.VIVID_ENTERPRISE_PORTAL==='sandbox-replacement-v1')await t.test('public marketplace inquiry links to the reviewed sponsor and preserves one customer record',async()=>{
+   // This fixture uses the real route transactions on the disposable DB.
+   // Run it last instead of nesting transactions inside rollback-only cases.
+   const inventory=(await q("INSERT INTO organization_opportunities(organization_id,space_id,title,category,description,price,pricing_unit,suggested_term_length,suggested_term_unit,status,is_active) VALUES($1,$2,'Launch handoff QA','Athletics','Synthetic inquiry',1500,'Per Year',1,'Years','Available',true) RETURNING id",[f.org,f.loc])).rows[0].id;
+   const sponsorRecord=(await q("INSERT INTO advertisers(organization_id,name,contact_email,account_owner_user_id) VALUES($1,'Synthetic bulk advertiser','batch-test@staging.example.invalid',$2) RETURNING id",[f.org,f.users['owner-a']])).rows[0].id;
+   const draft=await request('/org-campaign-builder/new'+base+'&inventory_id='+inventory+'&advertiser_id='+sponsorRecord,cookies['owner-a']);assert.equal(draft.status,200);
+   const reviewed=await request('/org-campaign-plans'+base,cookies['owner-a'],{...hidden(await draft.text()),owner_user_id:f.users['owner-a'],quoted_price:'1500',estimated_total:'1500',pricing_unit:'Per Year',term_length:1,term_unit:'Years',recipient_email:'batch-test@staging.example.invalid',email_subject:'Synthetic bulk offer',email_body:'Synthetic offer link only.',due_date:'',action:'review',confirm_review:'yes',outreach_mode:'review',follow_up_mode:'manual',follow_up_days:5});
+   assert.equal(reviewed.status,303,await reviewed.clone().text());
+   const reviewedPlan=(await q('SELECT * FROM organization_campaign_plans WHERE organization_id=$1 AND advertiser_id=$2 AND inventory_id=$3',[f.org,sponsorRecord,inventory])).rows[0];assert.ok(reviewedPlan.sales_opportunity_id);
+   assert.equal((await request('/org-marketplace'+base,cookies['owner-a'])).status,200);
+   const slug=(await q('SELECT slug FROM organizations WHERE id=$1',[f.org])).rows[0].slug;
+   const posted=await request('/advertise/'+slug+'/location/'+f.loc+'/opportunity/'+inventory+'/submit','',{business_name:'Synthetic bulk advertiser',contact_name:'Synthetic contact',email:'batch-test@staging.example.invalid',phone:'0000000000',destination_url:'https://example.invalid',approval_acknowledgement:'yes'});
+   assert.ok([302,303].includes(posted.status),await posted.clone().text());
+   const intake=(await q('SELECT id,created_advertiser_id FROM organization_advertising_requests WHERE opportunity_id=$1',[inventory])).rows[0];assert.equal(intake.created_advertiser_id,null,'Public inquiry does not silently merge names or emails');
+   const intakePath='/org-advertising-request/'+intake.id+base,html=await(await request(intakePath,cookies['owner-a'])).text();assert.match(html,/Link this inquiry to a Campaign Builder sponsor/);
+   const linkForm=html.match(/<form method="post" action="[^"]+link-sponsor[^"]*"[^>]*>[\s\S]*?<\/form>/i)[0],body={...hidden(linkForm),plan_id:reviewedPlan.id,confirm_identity:'yes'};
+   const reader=await request(intakePath,cookies['reader-a']);assert.equal(reader.status,200);assert.doesNotMatch(await reader.text(),/Link existing sponsor/);
+   const target='/org-advertising-request/'+intake.id+'/link-sponsor'+base;
+   assert.equal((await request(target,cookies['reader-a'],body)).status,403);
+   assert.equal((await request(target,cookies['owner-a'],body)).status,303);
+   assert.equal((await q('SELECT created_advertiser_id FROM organization_advertising_requests WHERE id=$1',[intake.id])).rows[0].created_advertiser_id,sponsorRecord);
+   assert.equal((await q('SELECT sales_stage FROM advertiser_sales_opportunities WHERE id=$1',[reviewedPlan.sales_opportunity_id])).rows[0].sales_stage,'Interested');
+   assert.equal((await q('SELECT COUNT(*)::int n FROM advertisers WHERE organization_id=$1 AND name=$2',[f.org,'Synthetic bulk advertiser'])).rows[0].n,1);
+   assert.equal((await q('SELECT status FROM organization_opportunities WHERE id=$1',[inventory])).rows[0].status,'Pending');
+   assert.deepEqual(await financial(),financialBefore,'Linking an inquiry changes neither contracts nor scan activity');
+  });
  }finally{if(server)await new Promise(resolve=>server.close(resolve));for(const store of stores)store.close();await db.close();for(const [k,v]of Object.entries(previous))if(v===undefined)delete process.env[k];else process.env[k]=v;}
 });

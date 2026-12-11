@@ -93,3 +93,17 @@ test('Apollo account results retain organization identity without merging duplic
  assert.throws(()=>apolloCompanies({organizations:{},accounts:[]}),/response/);
  assert.throws(()=>apolloCompanies({organizations:Array.from({length:26},(_,i)=>({id:String(i),name:'Company'}))}),/results/);
 });
+
+test('native live discovery is explicitly enabled, never configured in a staging runtime and never sends on startup',async()=>{
+ const {create}=require('../workflow/live-providers');
+ const env={NODE_ENV:'production',VIVID_NATIVE_WORKFLOW:'production-v1',APOLLO_API_KEY:'fictional-apollo-test',OPENAI_API_KEY:'fictional-openai-test'};
+ let calls=0;
+ const fetcher=async url=>{calls++;assert.match(url,/^https:\/\/api\.apollo\.io\//);return new Response(JSON.stringify({organizations:[{id:'fictional-company',name:'Synthetic company'}]}));};
+ assert.deepEqual(create(env,{fetcher}),{});
+ for(const flag of ['VIVID_STAGING','STAGING_QA_PASSWORD','STAGING_ACCESS_SECRET','INVITATION_TEST_MODE'])assert.throws(()=>create({...env,VIVID_SPONSOR_DISCOVERY_MODE:'live-v1',[flag]:'synthetic'},{fetcher}),/separately approved/);
+ assert.throws(()=>create({...env,VIVID_SPONSOR_DISCOVERY_MODE:'live-v1',OPENAI_API_KEY:''},{fetcher}),/missing an approved/);
+ assert.throws(()=>create({...env,VIVID_SPONSOR_DISCOVERY_MODE:'unknown'},{fetcher}),/Unknown/);
+ const p=create({...env,VIVID_SPONSOR_DISCOVERY_MODE:'live-v1'},{fetcher});
+ assert.equal(p.companies.mode,'live');assert.equal(p.drafts.mode,'live');assert.equal(p.outreach,undefined);assert.equal(calls,0);
+ const rows=await p.companies.search({keywords:'dentist',location:'Test city',limit:25,page:1});assert.equal(rows[0].provider_id,'fictional-company');assert.equal(calls,1);
+});

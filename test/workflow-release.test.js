@@ -80,7 +80,7 @@ test('production composition retains native routes and renewal lifecycle without
  const prepared=prepare(root),again=prepare(root);
  assert.equal(prepared.sourceHash,again.sourceHash);assert.equal(fs.readFileSync(path.join(root,'server.js'),'utf8'),before);
  assert.doesNotMatch(prepared.source,/require\(["']\.\/staging\//);
- assert.match(prepared.source,/workflow\/routes"\).mount\(app,\{q,pool\}\)/);
+ assert.match(prepared.source,/workflow\/routes"\).mount\(app,\{q,pool,providers:require\("\.\/workflow\/live-providers"\).create\(process.env\)\}\)/);
  assert.equal(INSTALLERS.some(n=>/^(seed-|polish-|diagnose-)|install-ccps-marketplace-opportunities/.test(String(n))),false);
  const listener=source=>{const ast=parse(source,{ecmaVersion:'latest'});const n=ast.body.find(n=>n.type==='ExpressionStatement'&&n.expression.type==='CallExpression'&&n.expression.callee.type==='MemberExpression'&&n.expression.callee.object.name==='app'&&n.expression.callee.property.name==='listen');return source.slice(n.start,n.end);};
  assert.equal(listener(prepared.source),listener(before),'native renewal startup and hourly callback must remain exact');

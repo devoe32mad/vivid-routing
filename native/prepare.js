@@ -30,7 +30,7 @@ function prepare(root){
  source=require('../enterprise/report-exports').install(source);
  const anchor='require("./responsibility-routes").register(app,{q,organizationNav});';
  if(source.split(anchor).length!==2)throw Error('Workflow mount boundary changed.');
- source=source.replace(anchor,'require("./workflow/routes").mount(app,{q,pool});\n'+anchor);
+ source=source.replace(anchor,'require("./workflow/routes").mount(app,{q,pool,providers:require("./workflow/live-providers").create(process.env)});\n'+anchor);
  source=require('../enterprise/install').install(source);
  // Keep native app.listen and its scheduled renewal startup/hourly checks intact.
  // Production has no staging guard, test-account route, fixture loader or provider.

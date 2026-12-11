@@ -21,7 +21,7 @@ test('private invitation continues through native setup, scoped QR routing and a
   const prepared=load('./staging/prepare').prepare(root);await load('./staging/start').bootstrap(pool,prepared);
   const f=await load('./staging/workflow-fixtures').seed(pool);
   // The selected sponsor is the SECOND of two records with the same name.
-  await query('UPDATE organization_advertising_requests SET created_advertiser_id=$1 WHERE id=$2',[f.sponsorIds[1],f.request]);
+  await query('UPDATE organization_advertising_requests SET created_advertiser_id=$1 WHERE id=$2',[process.env.VIVID_ENTERPRISE_PORTAL==='sandbox-replacement-v1'?null:f.sponsorIds[1],f.request]);
   const filename=path.join(root,'.native-handoff-test.cjs'),native=new Module(filename,module);native.filename=filename;native.paths=Module._nodeModulePaths(root);
   native.acceptanceFixture=f;
   native.require=name=>name==='pg'?{Pool:LocalPool}:name==='connect-pg-simple'?()=>TrackedStore:name==='resend'?{Resend:CapturedMail}:load(name);
@@ -66,6 +66,38 @@ test('private invitation continues through native setup, scoped QR routing and a
    assert.equal(mail.length,0,'deployed readiness checks cannot send invitations');
   }
   const login=await request('/org-login','',{email:'owner-a@staging.example.invalid',password,organization_id:f.org});assert.equal(login.status,302);const owner=cookies(login);
+  if(process.env.VIVID_ENTERPRISE_PORTAL==='sandbox-replacement-v1'){
+   // The incoming inquiry starts unlinked. Create the reviewed sponsor plan
+   // through the actual Campaign Builder, then connect the staff-confirmed
+   // request to the same stable sponsor ID before native approval.
+   const base='?organization_id='+f.org,form=await request('/org-campaign-builder/new'+base+'&inventory_id='+f.inventory+'&advertiser_id='+f.sponsorIds[1],owner);
+   assert.equal(form.status,200);const html=await form.text();
+   const fields=Object.fromEntries([...html.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)"/g)].map(m=>[m[1],m[2]]));
+   const saved=await request('/org-campaign-plans'+base,owner,{...fields,owner_user_id:f.users['owner-a'],quoted_price:'1000',estimated_total:'1000',pricing_unit:'Year',term_length:1,term_unit:'Years',recipient_email:transport.RECIPIENT,email_subject:'Synthetic sponsorship outreach',email_body:'Private synthetic test only.',due_date:'',action:'review',confirm_review:'yes',outreach_mode:'automatic',follow_up_mode:'automatic',follow_up_days:5});
+   assert.equal(saved.status,303,await saved.clone().text());
+   const plan=(await query('SELECT * FROM organization_campaign_plans WHERE advertiser_id=$1 AND inventory_id=$2',[f.sponsorIds[1],f.inventory])).rows[0];assert.ok(plan.sales_opportunity_id);
+   const before=(await query('SELECT initial_simulated_at,follow_up_due_at,stopped_at FROM organization_campaign_outreach WHERE plan_id=$1',[plan.id])).rows[0];assert.ok(before.initial_simulated_at&&before.follow_up_due_at);assert.equal(before.stopped_at,null);
+   const requestPath='/org-advertising-request/'+f.request+base,detail=await request(requestPath,owner);assert.equal(detail.status,200);
+   const panel=await detail.text();assert.match(panel,/Link this inquiry to a Campaign Builder sponsor/);assert.match(panel,/Contact email matches/);
+   const linkForm=panel.match(/<form method="post" action="[^"]+link-sponsor[^"]*"[^>]*>[\s\S]*?<\/form>/i);assert.ok(linkForm);
+   const linkCsrf=linkForm[0].match(/name="csrf" value="([^"]+)"/)[1],linkPath='/org-advertising-request/'+f.request+'/link-sponsor'+base;
+   assert.equal((await request(linkPath,owner,{csrf:linkCsrf,plan_id:plan.id})).status,400);
+   assert.equal((await request(linkPath,owner,{csrf:linkCsrf,plan_id:999999,confirm_identity:'yes'})).status,404);
+   const linked=await request(linkPath,owner,{csrf:linkCsrf,plan_id:plan.id,confirm_identity:'yes'});assert.equal(linked.status,303,await linked.clone().text());
+   assert.equal((await query('SELECT created_advertiser_id FROM organization_advertising_requests WHERE id=$1',[f.request])).rows[0].created_advertiser_id,f.sponsorIds[1]);
+   const after=(await query('SELECT stopped_at,follow_up_due_at,stop_reason FROM organization_campaign_outreach WHERE plan_id=$1',[plan.id])).rows[0];assert.ok(after.stopped_at);assert.equal(after.follow_up_due_at,null);assert.equal(after.stop_reason,'Marketplace inquiry linked');
+   assert.equal((await query('SELECT sales_stage FROM advertiser_sales_opportunities WHERE id=$1',[plan.sales_opportunity_id])).rows[0].sales_stage,'Interested');
+   assert.equal((await request(linkPath,owner,{csrf:linkCsrf,plan_id:plan.id,confirm_identity:'yes'})).status,303);
+   assert.equal((await query("SELECT count(*)::int n FROM contract_activity WHERE sales_opportunity_id=$1 AND activity_type='Marketplace inquiry linked'",[plan.sales_opportunity_id])).rows[0].n,1);
+   assert.match(await(await request(requestPath,owner)).text(),/Connected to an existing sponsor record/);
+   const onboarding=await request(saved.headers.get('location'),owner);assert.equal(onboarding.status,200);assert.match(await onboarding.text(),new RegExp('/org-advertising-request/'+f.request+'\\?'));
+   const sample=load('./staging/discovery-provider').create(query);
+   assert.equal(await load('./workflow/routes').transaction(pool,q=>load('./workflow/outreach').runDue(q,sample.outreach,new Date(Date.now()+6*86400000))),0);
+   assert.equal((await query('SELECT COUNT(*)::int n FROM organization_campaign_outreach_receipts WHERE plan_id=$1',[plan.id])).rows[0].n,1);
+
+   assert.equal(mail.length,0,'simulated outreach and inquiry link do not send any real mail');
+   assert.equal((await query('SELECT count(*)::int n FROM contracts')).rows[0].n,0,'an inquiry is not an executed contract');
+  }
   let r=await request('/_staging/invitation');const page=await r.text(),reviewCookie=cookies(r);assert.match(page,/Send test invitation to Mike/);assert.equal(mail.length,0);
   const csrf=page.match(/name="csrf" value="([^"]+)"/)[1];
   assert.equal((await request('/_staging/invitation',reviewCookie,{csrf:'wrong'})).status,403);assert.equal(mail.length,0);
@@ -129,6 +161,12 @@ test('private invitation continues through native setup, scoped QR routing and a
    r=await request(route+'?start_date=2000-01-01&end_date=2000-01-01',sponsor);assert.equal(r.status,200);assert.equal(reportCells(await r.text(),label)[scanIndex],'0',route+' applies the selected date range');
    r=await request(route+range,other);assert.equal(r.status,200);const otherHtml=await r.text();assert.doesNotMatch(otherHtml,/Private native QR|Private native campaign/);
    if(route==='/reports-location')assert.equal(reportCells(otherHtml,'Synthetic Campus A')[scanIndex],'2','Shared-campus report excludes the other advertiser scans');
+  }
+  if(process.env.VIVID_ENTERPRISE_PORTAL==='sandbox-replacement-v1'){
+   const insights=await request('/advertiser/performance-insights?from='+today+'&to='+today,sponsor);assert.equal(insights.status,200);const insightHtml=await insights.text();assert.match(insightHtml,/Basic sponsorships · scan reporting/);assert.match(insightHtml,/Private native QR/);assert.doesNotMatch(insightHtml,/Other advertiser QR|Other advertiser campaign/);
+   assert.equal((await request('/advertiser/marketing-manager',sponsor)).status,200);
+   // Staff confirms the original selected sponsor was retained through setup.
+   assert.equal((await query('SELECT created_advertiser_id FROM organization_advertising_requests WHERE id=$1',[f.request])).rows[0].created_advertiser_id,f.sponsorIds[1]);
   }
   await query('UPDATE organizations SET is_active=false WHERE id=$1',[f.org]);assert.equal((await request(scanPath,sponsor)).status,404);
   const counts=(await query('SELECT type,count(*)::int n FROM events WHERE qr_id=$1 GROUP BY type ORDER BY type',[qrId])).rows;
