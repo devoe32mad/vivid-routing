@@ -103,6 +103,44 @@ test('native workflow keeps organization roles, plan ownership and linked report
    }finally{await q('ROLLBACK');}
    assert.deepEqual(await financial(),financialBefore);
   });
+  if(process.env.VIVID_ENTERPRISE_PORTAL==='sandbox-replacement-v1')await t.test('Advertisers groups recorded business types, preserves stable accounts and scopes placements and contract values',async()=>{
+   await q('BEGIN');
+   try{
+    const [dentist,restaurant,foreign]=f.sponsorIds;
+    await q("UPDATE organization_advertising_requests SET business_category='Dentist' WHERE id=$1",[f.request]);
+    await q("INSERT INTO organization_advertising_requests(organization_id,location_id,business_name,contact_name,email,phone,destination_url,opportunity_name,business_category,created_advertiser_id) VALUES($1,$2,'Synthetic Duplicate Sponsor','Test','test@example.invalid','Test','https://example.invalid','Restaurant placement','Restaurant',$3)",[f.org,f.hiddenLoc,restaurant]);
+    const addCampaign=async(a,l,name,isTest=false)=>{
+     const qr=(await q("INSERT INTO qr_codes(space_id,name,created_at) VALUES($1,$2,'2026-11-01') RETURNING id",[l,name+' QR'])).rows[0].id;
+     const cid=(await q("INSERT INTO campaigns(name,advertiser,advertiser_id,created_at,start_date,is_test) VALUES($1,'Synthetic Duplicate Sponsor',$2,'2026-11-01','2026-11-01',$3) RETURNING id",[name,a,isTest])).rows[0].id;
+     await q("INSERT INTO qr_campaigns(qr_id,campaign_id,assigned_at,started_at) VALUES($1,$2,'2026-11-01','2026-11-01')",[qr,cid]);
+     await q("INSERT INTO events(qr_id,campaign_id,type,created_at,value) VALUES($1,$2,'scan','2026-12-04',0),($1,$2,'offer','2026-12-04',0),($1,$2,'conversion','2026-12-04',50)",[qr,cid]);
+     return {qr,cid};
+    };
+    const d=await addCampaign(dentist,f.loc,'Dentist campaign'),r=await addCampaign(restaurant,f.hiddenLoc,'Restaurant campaign');
+    await addCampaign(dentist,f.loc,'Test-only campaign',true);
+    await addCampaign(foreign,f.foreignLoc,'Foreign advertiser campaign');
+    const cross=(await q("INSERT INTO contracts(organization_id,advertiser_id,location_id,qr_id,contract_name,total_contract_value,status,start_date,end_date) VALUES($1,$2,$3,$4,'Shared confidential contract',8000,'Active','2026-11-01','2027-11-01') RETURNING id",[f.org,dentist,f.loc,d.qr])).rows[0].id;
+    await q("INSERT INTO contract_items(contract_id,space_id,qr_code_id) VALUES($1,$2,$3),($1,$4,$5)",[cross,f.loc,d.qr,f.hiddenLoc,r.qr]);
+    const period='&from=2026-12-01&to=2026-12-08';
+    const owner=await request('/org-advertisers'+base+period,cookies['owner-a']);assert.equal(owner.status,200);
+    const html=await owner.text();assert.match(html,/Advertisers by business type/);assert.match(html,/Dentist \(1\)/);assert.match(html,/Restaurant \(1\)/);
+    assert.match(html,new RegExp('data-advertiser-id="'+dentist+'"'));assert.match(html,new RegExp('data-advertiser-id="'+restaurant+'"'));assert.doesNotMatch(html,/Foreign advertiser campaign/);
+    const filtered=await (await request('/org-advertisers'+base+period+'&category=restaurant',cookies['owner-a'])).text();assert.match(filtered,new RegExp('data-advertiser-id="'+restaurant+'"'));assert.doesNotMatch(filtered,new RegExp('data-advertiser-id="'+dentist+'"'));
+    const detailRoute='/org-advertisers/'+dentist+base+period;
+    const oDetail=await request(detailRoute,cookies['owner-a']);assert.equal(oDetail.status,200);const oh=await oDetail.text();
+    assert.match(oh,/Engagement by placement and campaign/);assert.match(oh,/Dentist campaign/);assert.match(oh,/Shared confidential contract/);assert.match(oh,/\$10,500\.00/);assert.match(oh,/\$50\.00/);assert.doesNotMatch(oh,/Test-only campaign/);
+    for(const name of ['manager-a','reader-a']){
+     const list=await request('/org-advertisers'+base+period,cookies[name]);assert.equal(list.status,200);const lh=await list.text();
+     assert.match(lh,/Dentist \(1\)/);assert.doesNotMatch(lh,/Restaurant|Synthetic restricted campus|Shared confidential contract|\$8,000/);
+     const md=await request(detailRoute,cookies[name]);assert.equal(md.status,200);const mh=await md.text();assert.match(mh,/Contract spanning other locations/);assert.match(mh,/\$2,500\.00/);assert.doesNotMatch(mh,/Shared confidential contract|Restaurant campaign|Synthetic restricted campus|\$8,000/);
+     assert.equal((await request('/org-advertisers/'+restaurant+base+period,cookies[name])).status,404);
+    }
+    assert.equal((await request('/org-advertisers/'+foreign+base+period,cookies['owner-a'])).status,404);
+    assert.equal((await request(detailRoute,sponsor)).status,403);
+    assert.equal((await request('/org-advertisers'+base+period,cookies['owner-a'])).status,200);
+   }finally{await q('ROLLBACK');}
+   assert.deepEqual(await financial(),financialBefore,'Advertiser views do not change contracts or measured records');
+  });
   if(process.env.VIVID_ENTERPRISE_PORTAL==='sandbox-replacement-v1')await t.test('inventory restores a new organization marketplace link without changing existing URLs',async()=>{
    await q('BEGIN');
    try{

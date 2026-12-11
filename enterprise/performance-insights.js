@@ -150,7 +150,7 @@ function compute(input,p,filters={}){
   placements:qrs.map(q=>[q.id,(q.name||'Unnamed placement')+' · '+q.location_name]).sort((a,b)=>a[1].localeCompare(b[1]))
  }};
 }
-async function load(q,s,query,now=new Date()){
+async function load(q,s,query,now=new Date(),{portfolio=false}={}){
  const p=period(query,now),includeTest=String(query.include_test)==='1';
  const [qrResult,opResult,contractResult,categoryResult,model]=await Promise.all([
   q(`SELECT qr.id,qr.name,qr.live_date,qr.end_date,qr.is_active,qr.is_archived,qr.archived_at,s.id AS location_id,s.name AS location_name
@@ -189,6 +189,7 @@ async function load(q,s,query,now=new Date()){
  const valid={category:result.options.categories.map(x=>String(x[0])),placement_type:result.options.types.map(x=>String(x[0])),campaign_id:result.options.campaigns.map(x=>String(x[0])),advertiser_id:result.options.advertisers.map(x=>String(x[0])),placement_id:result.options.placements.map(x=>String(x[0]))};
  const unmatched=Object.keys(filters).some(k=>filters[k]&&!valid[k].includes(filters[k]));
  const d={p,filters,includeTest,unmatched,result};
+ if(portfolio)d.portfolioInput=input;
  if(query.view!=='advertiser')d.sales=await require('./placement-insights').load(q,s,d,input,model,query);
  return d;
 }

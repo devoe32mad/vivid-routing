@@ -93,6 +93,9 @@ function decorate(html, state) {
   if(state.overview) html = require('./overview').decorate(html,state);
   // The original Insights evidence report remains filterable rather than
   // jumping back to the executive workspace when its form is submitted.
+  if(state.pathname==='/org-advertisers'&&state.query.native==='1'){
+    html=html.replace(/(<form\b[^>]*action="\/org-advertisers"[^>]*>)/i,(_m,form)=>form+'<input type="hidden" name="native" value="1">');
+  }
   if(state.pathname==='/org-performance'&&state.query.native==='1'){
     html=html.replace(/(<form\b[^>]*action="\/org-performance"[^>]*>)/i,(_m,form)=>form+'<input type="hidden" name="native" value="1">'+(state.scope.selectedLocationId?'<input type="hidden" name="location_id" value="'+state.scope.selectedLocationId+'">':''));
   }

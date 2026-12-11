@@ -15,7 +15,7 @@ function dates(query){
 async function load(q,scope,query,relationships){
   const {from,to}=dates(query);
   const rows=(await q(`WITH selected AS (${relationships})
-    SELECT DISTINCT c.id,c.name,c.advertiser,c.start_date,c.end_date,
+    SELECT DISTINCT c.id,c.name,c.advertiser,c.start_date,c.end_date,c.is_test,
       s.id AS location_id,s.name AS location_name,qr.id AS qr_id,qr.name AS qr_name
     FROM selected r JOIN campaigns c ON c.id=r.campaign_id
     JOIN spaces s ON s.id=r.location_id JOIN qr_codes qr ON qr.id=r.qr_id
@@ -38,6 +38,7 @@ function render(scope,query,campaigns){
     <section class="sr-grid" data-active-campaigns aria-label="Active campaigns">${campaigns.map(c=>`<a class="sr-card" data-campaign-id="${c.id}" href="${h(url('/org-campaign/'+c.id)+'&return_to=active-campaigns')}"><h3>${h(c.name||'Unnamed campaign')}</h3><p>${h(c.advertiser||'Advertiser not set')}</p><p>${h([...new Set(c.placements.map(p=>p.location))].join(' · '))}</p><p>${c.placements.length} QR placement${c.placements.length===1?'':'s'}</p><span>Open campaign →</span></a>`).join('')||'<p>No active campaigns match this selection.</p>'}</section>`);
 }
 function mount(app,{q,relationships}){
+  require("./advertisers").mount(app,{q,active:(scope,query)=>load(q,scope,query,relationships)});
   app.get('/org-active-campaigns',async(req,res,next)=>{
     if(!portal.enabled())return next();
     try{
