@@ -31,15 +31,16 @@ function platformLogo(id,label="") {
   return `<span class="mcc-platform-logo">${logos[id]||`<span class="mcc-platform-fallback" aria-label="${title}">${esc(String(label||id).slice(0,2))}</span>`}</span>`;
 }
 function dashboardHref(scope,range,platform="",campaign="") {
-  const root=scope.kind==="enterprise"?`/org-marketing-command-center/advertiser/${scope.advertiserId}`:"/admin/marketing-command-center";
+  const root=scope.readOnlyReview?"/advertiser/marketing-manager":scope.kind==="enterprise"?`/org-marketing-command-center/advertiser/${scope.advertiserId}`:"/admin/marketing-command-center";
   const params=new URLSearchParams({from:range.from,to:range.to});
   if(scope.kind==="enterprise")params.set("organization_id",scope.orgId);
   if(scope.accountSelection)params.set("account",scope.userId);
+  if(scope.readOnlyReview&&scope.includeTest)params.set("include_test","1");
   if(platform)params.set("platform",platform);
   if(campaign)params.set("campaign",campaign);
   return root+"?"+params;
 }
-const sourceHref=(id,scope)=>scope.kind==="enterprise"?`/org-campaign/${Number(id)}?organization_id=${scope.orgId}`:`/admin/view-campaign/${Number(id)}`;
+const sourceHref=(id,scope)=>scope.readOnlyReview?"/advertiser/performance-insights?"+new URLSearchParams({from:scope.range.from,to:scope.range.to,campaign_id:String(Number(id)),...(scope.includeTest?{include_test:"1"}:{})}):scope.kind==="enterprise"?`/org-campaign/${Number(id)}?organization_id=${scope.orgId}`:`/admin/view-campaign/${Number(id)}`;
 function googleMoney(rows,key) {
   const groups=new Map();
   for(const r of rows)groups.set(r.currency_code,(groups.get(r.currency_code)||0)+n(r[key]));
@@ -270,19 +271,34 @@ function buildPlatforms({scope,range,campaigns,squareStatus,economics=null,googl
       note:"Organic Content keeps unpaid activity separate from advertising. YouTube supplies direct video and engagement evidence. GA4 supplies website behavior from unpaid search, social and referral sources; it does not prove that a specific post caused a visit unless campaign tagging supports that link.",
       columns:["Content / activity","Views","Engagements","Website visits","Engaged visits","Key actions"],rows,viewLabel:"View organic content performance"});
   }
+  if(scope.readOnlyReview){
+    // Only saved reporting, with the same reviewed cards and drill-downs.
+    // No connector sign-in, external sync, account switching, or spend actions.
+    for(const p of platforms){
+      p.manageHref="";
+      if(p.id==="vivid"){
+        p.status="Recorded Vivid activity";p.campaignCount=scope.activeCount??p.campaignCount;
+        p.note=p.note.replace("Test campaigns are excluded",scope.includeTest?"Test campaigns are included in this review":"Test campaigns are excluded");
+      }else{
+        p.status=p.available?"Saved reporting · read-only":"Not connected · private sandbox";
+        if(!p.available)p.freshness="No saved account reporting";
+      }
+      p.rows=p.rows.map(r=>({...r,href:p.id==="vivid"?r.href:"",action:p.id==="vivid"?"Review campaign performance":r.action}));
+    }
+  }
   return platforms;
 }
 const metricsHtml=metrics=>`<dl class="mcc-metrics">${metrics.map(([label,value])=>`<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>`;
 function platformCard(p,scope,range) {
-  return `<article class="mcc-platform" data-platform="${p.id}"><header>${platformLogo(p.id,p.name)}<div><small>${esc(p.category)}</small><h3>${esc(p.name)}</h3></div></header><span class="mcc-status">${esc(p.status)}</span><p class="mcc-count">${p.campaignCount} ${esc(p.countLabel)}${p.accountCount!==undefined?` · ${p.accountCount} accounts`:""}</p>${metricsHtml(p.available?p.metrics:p.metrics.map(([label])=>[label,"—"]))}${p.cardNote?`<p class="mcc-card-note">${esc(p.cardNote)}</p>`:""}<p class="mcc-freshness">${esc(p.freshness)}</p><footer>${p.available?`<a class="mcc-primary" href="${esc(dashboardHref(scope,range,p.id))}">${esc(p.viewLabel||`View ${p.name} campaigns`)} <span aria-hidden="true">→</span></a>`:p.manageHref&&p.status!=="Awaiting application setup"&&p.status!=="Not enabled"?`<a href="${esc(p.manageHref)}">${esc(p.manageLabel)} →</a>`:"<span>Reporting not connected</span>"}</footer></article>`;
+  return `<article class="mcc-platform" data-platform="${p.id}"><header>${platformLogo(p.id,p.name)}<div><small>${esc(p.category)}</small><h3>${esc(p.name)}</h3></div></header><span class="mcc-status">${esc(p.status)}</span><p class="mcc-count">${p.campaignCount} ${esc(p.countLabel)}${p.accountCount!==undefined?` · ${p.accountCount} accounts`:""}</p>${metricsHtml(p.available?p.metrics:p.metrics.map(([label])=>[label,"—"]))}${p.cardNote?`<p class="mcc-card-note">${esc(p.cardNote)}</p>`:""}<p class="mcc-freshness">${esc(p.freshness)}</p><footer>${p.available||scope.readOnlyReview?`<a class="mcc-primary" href="${esc(dashboardHref(scope,range,p.id))}">${esc(p.viewLabel||`View ${p.name} campaigns`)} <span aria-hidden="true">→</span></a>`:p.manageHref&&p.status!=="Awaiting application setup"&&p.status!=="Not enabled"?`<a href="${esc(p.manageHref)}">${esc(p.manageLabel)} →</a>`:"<span>Reporting not connected</span>"}</footer></article>`;
 }
 function renderPlatformDetail(p,scope,range,campaignKey="") {
   const selected=campaignKey?p.rows.find(r=>r.key===campaignKey):null;
   if(campaignKey&&!selected)return `<section class="mcc-panel"><h2>Campaign not found in this period</h2><p>Choose another period or return to the platform's campaigns.</p><a href="${esc(dashboardHref(scope,range,p.id))}">All ${esc(p.name)} campaigns</a></section>`;
   const rows=selected?[selected]:p.rows;
-  return `<section class="mcc-panel"><div class="mcc-section-heading"><div><small>${esc(p.category)}</small><h2>${esc(selected?.name||p.name+" overview")}</h2><p>${esc(selected?.context||`${p.campaignCount} ${p.countLabel} · ${p.status}`)}</p></div>${p.manageHref?`<a href="${esc(p.manageHref)}">${esc(p.manageLabel)}</a>`:""}</div>${metricsHtml(selected?.metrics||p.metrics)}<p class="mcc-freshness">${esc(p.freshness)}</p><p>${esc(p.note)}</p></section>
+  return `<section class="mcc-panel"><div class="mcc-section-heading"><div><small>${esc(p.category)}</small><h2>${esc(selected?.name||p.name+" overview")}</h2><p>${esc(selected?.context||`${p.campaignCount} ${p.countLabel} · ${p.status}`)}</p></div>${p.manageHref?`<a href="${esc(p.manageHref)}">${esc(p.manageLabel)}</a>`:""}</div>${metricsHtml(scope.readOnlyReview&&!p.available?p.metrics.map(([label])=>[label,"—"]):selected?.metrics||p.metrics)}<p class="mcc-freshness">${esc(p.freshness)}</p><p>${esc(p.note)}</p></section>
   <section class="mcc-panel" id="campaign-evidence"><div class="mcc-section-heading"><h2>${selected?"Campaign results":p.id==="organic"?"Organic sources":"All campaigns"}</h2><span>${esc(range.from)} – ${esc(range.to)}</span></div><div class="mcc-scroll${p.id==="ga4"?" mcc-ga4-table":""}"><table><thead><tr><th>${p.id==="organic"?"Platform or source":"Campaign"}</th>${p.columns.map(label=>`<th>${esc(label)}</th>`).join("")}</tr></thead><tbody>${rows.map(r=>`<tr><td><a href="${esc(r.drillHref||dashboardHref(scope,range,p.id,r.key))}">${esc(r.name)}</a><small class="mcc-row-context">${esc(r.context)}</small></td>${r.cells.map(value=>`<td>${esc(value)}</td>`).join("")}</tr>`).join("")||`<tr><td colspan="${p.columns.length+1}">No ${p.id==="square"?"matched campaign purchases":p.id==="google_ads"?"imported campaign reporting rows":p.id==="organic"?"organic content or traffic evidence":"campaign records"} in this period.</td></tr>`}</tbody></table></div>${selected?.href?`<p><a href="${esc(selected.href)}">${esc(selected.action)} →</a></p>`:selected?"":"<p>Select a campaign to inspect its results and supporting details.</p>"}</section>
-  ${!selected&&p.searchRows?`<section class="mcc-panel"><div class="mcc-section-heading"><div><small>Google Search Console</small><h2>Search visibility</h2></div><a href="/admin/connectors/google-search-console">Manage Search Console</a></div><div class="mcc-scroll mcc-ga4-table"><table><thead><tr><th>Search query or landing page</th><th>Type</th><th>Impressions</th><th>Clicks</th><th>CTR</th><th>Average position</th></tr></thead><tbody>${p.searchRows.map(r=>`<tr><td>${esc(r.label)}</td><td>${esc(r.row_type)}</td><td>${number(r.impressions)}</td><td>${number(r.clicks)}</td><td>${number(100*n(r.ctr))}%</td><td>${number(r.position)}</td></tr>`).join("")||'<tr><td colspan="6">Connect Search Console to add organic search visibility.</td></tr>'}</tbody></table></div></section>`:""}
+  ${!selected&&p.searchRows?`<section class="mcc-panel"><div class="mcc-section-heading"><div><small>Google Search Console</small><h2>Search visibility</h2></div>${scope.readOnlyReview?"":'<a href="/admin/connectors/google-search-console">Manage Search Console</a>'}</div><div class="mcc-scroll mcc-ga4-table"><table><thead><tr><th>Search query or landing page</th><th>Type</th><th>Impressions</th><th>Clicks</th><th>CTR</th><th>Average position</th></tr></thead><tbody>${p.searchRows.map(r=>`<tr><td>${esc(r.label)}</td><td>${esc(r.row_type)}</td><td>${number(r.impressions)}</td><td>${number(r.clicks)}</td><td>${number(100*n(r.ctr))}%</td><td>${number(r.position)}</td></tr>`).join("")||(scope.readOnlyReview?'<tr><td colspan="6">No saved Search Console reporting for this period.</td></tr>':'<tr><td colspan="6">Connect Search Console to add organic search visibility.</td></tr>')}</tbody></table></div></section>`:""}
   ${selected?.daily?selected.dailyKind==="meta"?`<section class="mcc-panel"><h2>Daily performance</h2><p>${esc(selected.timezone)} · Meta-reported results</p><div class="mcc-scroll"><table><thead><tr><th>Date</th><th>Impressions</th><th>Clicks</th><th>Link clicks</th><th>Reactions</th><th>Comments</th><th>Shares</th><th>Saves</th><th>Spend</th><th>Reported purchases</th><th>Reported leads</th><th>Reported purchase value</th></tr></thead><tbody>${selected.daily.map(d=>`<tr><td>${esc(d.date)}</td><td>${number(d.impressions)}</td><td>${number(d.clicks)}</td><td>${number(d.link_clicks)}</td><td>${number(d.reactions)}</td><td>${number(d.comments)}</td><td>${number(d.shares)}</td><td>${number(d.saves)}</td><td>${esc(currency(n(d.cost_micros)/1e6,d.currency_code))}</td><td>${number(d.purchases)}</td><td>${number(d.leads)}</td><td>${esc(currency(n(d.purchase_value),d.currency_code))}</td></tr>`).join("")||'<tr><td colspan="12">No daily reporting rows available.</td></tr>'}</tbody></table></div></section>`:`<section class="mcc-panel"><h2>Daily performance</h2><p>${esc(selected.timezone)} · Google-reported results</p><div class="mcc-scroll"><table><thead><tr><th>Date</th><th>Impressions</th><th>Clicks</th><th>Spend</th><th>Reported conversions</th><th>Reported value</th></tr></thead><tbody>${selected.daily.map(d=>`<tr><td>${esc(d.date)}</td><td>${number(d.impressions)}</td><td>${number(d.clicks)}</td><td>${esc(currency(n(d.cost_micros)/1e6,d.currency_code))}</td><td>${number(d.conversions)}</td><td>${esc(currency(n(d.conversion_value),d.currency_code))}</td></tr>`).join("")||'<tr><td colspan="6">No daily reporting rows available.</td></tr>'}</tbody></table></div></section>`:""}`;
 }
 const platformStyle=`

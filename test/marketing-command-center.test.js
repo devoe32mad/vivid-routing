@@ -11,6 +11,14 @@ function harness({q,scope={organizationId:2},env={}}={}){
 }
 const userPath="/admin/marketing-command-center",orgPath="/org-marketing-command-center/advertiser/:advertiserId";
 const economicsPath="POST /admin/marketing-command-center/economics";
+// Native campaign ownership and subscription lookups require the original
+// placement tables even in a payment-only fixture. Keep them empty here.
+const nativePlacementFixture=`CREATE TABLE users(id INT PRIMARY KEY,advertiser_customer_id INT,email TEXT);
+CREATE TABLE spaces(id INT PRIMARY KEY,user_id INT,name TEXT,location TEXT);
+CREATE TABLE qr_codes(id INT PRIMARY KEY,space_id INT,name TEXT,description TEXT);
+CREATE TABLE qr_campaigns(qr_id INT,campaign_id INT,is_active BOOLEAN);
+CREATE TABLE organization_advertising_requests(id INT PRIMARY KEY,organization_id INT,created_vivid_user_id INT,created_qr_id INT,email TEXT,status TEXT);`;
+
 test("dates reject invalid calendar dates, arrays, reversed and oversized periods",()=>{
   for(const query of [{from:"2026-02-30"},{from:["2026-01-01"]},{from:"2026-09-03",to:"2026-09-01"},{from:"2020-01-01",to:"2026-01-01"}])assert.throws(()=>dateRange(query));
   assert.deepEqual(dateRange({},new Date("2026-09-22T12:00:00Z")),{from:"2026-08-24",to:"2026-09-22"});
@@ -105,7 +113,7 @@ test("AI recommendation cards rank cross-platform actions and show an approval-s
 test("real PostgreSQL aggregation excludes other owners, organizations, test campaigns and out-of-period events",async()=>{
   const {PGlite}=require("@electric-sql/pglite"),db=new PGlite();
   try{
-    await db.exec(`CREATE TABLE organizations(id INT PRIMARY KEY,name TEXT);
+    await db.exec(nativePlacementFixture+`CREATE TABLE organizations(id INT PRIMARY KEY,name TEXT);
       CREATE TABLE advertisers(id INT PRIMARY KEY,organization_id INT,name TEXT,is_active BOOLEAN);
       CREATE TABLE campaigns(id INT PRIMARY KEY,name TEXT,user_id INT,organization_id INT,advertiser_id INT,is_test BOOLEAN);
       CREATE TABLE events(id INT PRIMARY KEY,campaign_id INT,type TEXT,value NUMERIC,created_at TIMESTAMP,square_payment_key TEXT);
@@ -114,7 +122,8 @@ test("real PostgreSQL aggregation excludes other owners, organizations, test cam
       INSERT INTO events VALUES(1,1,'conversion',40,'2026-09-01','payment'),(2,1,'conversion',60,'2026-09-22 23:59:59',NULL),
         (3,1,'conversion',999,'2026-09-23',NULL),(4,2,'conversion',200,'2026-09-15',NULL),
         (5,3,'conversion',300,'2026-09-15',NULL),(6,4,'conversion',1000,'2026-09-15',NULL);`);
-    const results=[],run=harness({q:async(sql,params)=>{const result=await db.query(sql,params);if(sql.includes('GROUP BY'))results.push(result.rows);return result;}});
+    await db.exec('ALTER TABLE events ADD COLUMN qr_id INT');
+    const results=[],run=harness({q:async(sql,params)=>{const result=await db.query(sql,params);if(sql.includes('GROUP BY')&&sql.includes('FROM campaigns c'))results.push(result.rows);return result;}});
     const query={from:"2026-09-01",to:"2026-09-22"};
     const own=await run(userPath,{session:{user:{id:7}},query});
     assert.equal(own.code,200);assert.deepEqual(results[0].map(r=>r.id),[1,3]);assert.equal(summarize(results[0]).conversion_value,400);
@@ -168,7 +177,7 @@ test("account selection is restricted, remembered, and never reads another user'
 test("Square totals query isolates merchant, dates, refunds and currencies in PostgreSQL",async()=>{
   const {PGlite}=require("@electric-sql/pglite"),db=new PGlite();
   try {
-    await db.exec(`CREATE TABLE square_production_connections(customer_id INT,merchant_id TEXT,expires_at TIMESTAMPTZ);
+    await db.exec(nativePlacementFixture+`CREATE TABLE campaigns(id INT PRIMARY KEY,name TEXT); CREATE TABLE events(id INT PRIMARY KEY,qr_id INT,campaign_id INT,type TEXT,value NUMERIC,created_at TIMESTAMP); CREATE TABLE square_production_connections(customer_id INT,merchant_id TEXT,expires_at TIMESTAMPTZ);
       CREATE TABLE square_production_sync(customer_id INT,status TEXT,last_success TIMESTAMPTZ);
       CREATE TABLE square_production_ledger(customer_id INT,merchant_id TEXT,payment JSONB,refunds JSONB);
       INSERT INTO square_production_connections VALUES(17,'current','2027-01-01');
