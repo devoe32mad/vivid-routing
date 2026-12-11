@@ -9,7 +9,8 @@ function mount(app,{q,fixture,origin,password}) {
   const roles={
     owner:{key:'owner-a',label:'Organization administrator',detail:'Manage this test organization, its locations and team.'},
     manager:{key:'manager-a',label:'Location manager',detail:'Work only with the location assigned to this account.'},
-    reader:{key:'reader-a',label:'Read-only user',detail:'Review permitted records without editing them.'}
+    reader:{key:'reader-a',label:'Read-only user',detail:'Review permitted records without editing them.'},
+    advertiser:{key:'sponsor-a',label:'Advertiser test account',detail:'Open the native advertiser workspace and review Performance Insights and Marketing Manager. No plan or payment changes.',advertiser:true}
   };
   app.get('/_staging/enterprise',(req,res)=>{
     const token=csrf(req);
@@ -17,16 +18,16 @@ function mount(app,{q,fixture,origin,password}) {
   });
   app.post('/_staging/enterprise',async(req,res)=>{
     if (!validCsrf(req)) return res.status(403).send('Reopen the private review page before selecting an account.');
-    const role=roles[req.body.role];
+    const role=Object.prototype.hasOwnProperty.call(roles,req.body.role)?roles[req.body.role]:null;
     if (!role) return res.status(400).send('Choose one of the listed test accounts.');
     try {
       const email=role.key+'@staging.example.invalid';
       const user=(await q('SELECT email FROM users WHERE id=$1',[fixture.users[role.key]])).rows[0];
       if (user?.email!==email) throw Error('Synthetic account mismatch.');
-      const response=await fetch(origin+'/org-login',{method:'POST',redirect:'manual',headers:{
+      const response=await fetch(origin+(role.advertiser?'/login':'/org-login'),{method:'POST',redirect:'manual',headers:{
         'x-forwarded-proto':'https','x-vivid-staging-auth':process.env.STAGING_ACCESS_SECRET,
         'content-type':'application/x-www-form-urlencoded'
-      },body:new URLSearchParams({email,password,organization_id:fixture.org})});
+      },body:new URLSearchParams({email,password,...(role.advertiser?{}:{organization_id:fixture.org})})});
       await response.arrayBuffer();
       if (response.status!==302) throw Error('Native test sign-in failed.');
       const cookies=response.headers.getSetCookie().filter(value=>/^connect\.sid=/.test(value));
@@ -36,7 +37,7 @@ function mount(app,{q,fixture,origin,password}) {
       // cookie after the login cookie, and browsers keep that last value.
       await new Promise((resolve,reject)=>req.session.destroy(error=>error?reject(error):resolve()));
       res.setHeader('Set-Cookie',cookies);
-      return res.redirect(303,'/org-organization/'+fixture.org+'?organization_id='+fixture.org);
+      return res.redirect(303,role.advertiser?'/my-setup':'/org-organization/'+fixture.org+'?organization_id='+fixture.org);
     } catch { return res.status(503).send('This test account could not be opened. Its native login and access must be checked.'); }
   });
 }
@@ -83,8 +84,15 @@ async function verifyEntry(origin) {
     }
     checks.push({role,overview:overview.response.status,refresh:refresh.response.status,builder:builder.response.status,campaigns:campaigns.response.status});
   }
-  // Clean up the final synthetic verification session through native logout.
-  await request('/org-logout');
+  // Check the same native advertiser login and both customer-facing reports.
+  const entry=await request('/_staging/enterprise'),token=entry.html.match(/name="csrf" value="([a-f0-9]{48})"/)?.[1];
+  const sponsor=await request('/_staging/enterprise',{csrf:token,role:'advertiser'});
+  if(sponsor.response.status!==303||sponsor.response.headers.get('location')!=='/my-setup')throw Error('Advertiser review login unavailable.');
+  const overview=await request('/my-setup'),insights=await request('/advertiser/performance-insights'),marketing=await request('/advertiser/marketing-manager');
+  if(overview.response.status!==200||!overview.html.includes('href="/advertiser/performance-insights"')||!overview.html.includes('href="/advertiser/marketing-manager"'))throw Error('Advertiser Overview navigation unavailable.');
+  for(const result of [insights,marketing])if(result.response.status!==200||!result.html.includes('data-advertiser-workspace="v1"'))throw Error('Advertiser workspace unavailable.');
+  checks.push({role:'advertiser',overview:overview.response.status,insights:insights.response.status,marketing:marketing.response.status});
+  await request('/logout');
   return checks;
 }
 module.exports={mount,verifyEntry};

@@ -147,6 +147,52 @@ test('native workflow keeps organization roles, plan ownership and linked report
    }finally{await q('ROLLBACK');}
    assert.deepEqual(await financial(),financialBefore,'Advertiser views do not change contracts or measured records');
   });
+  if(process.env.VIVID_ENTERPRISE_PORTAL==='sandbox-replacement-v1')await t.test('advertiser workspace preserves Basic/Performance entitlements, measured metrics and account scope',async()=>{
+   await q('BEGIN');
+   try{
+    const a=f.users['sponsor-a'],foreign=(await q("INSERT INTO users(name,email,password,role,account_status) SELECT 'Foreign advertiser','foreign-sponsor@example.invalid',password,'customer','active' FROM users WHERE id=$1 RETURNING id",[a])).rows[0].id;
+    await require('../sponsorship-performance-plan').ensureSchema(q);
+    const make=async(owner,l,label,plan)=>{
+     const qr=(await q("INSERT INTO qr_codes(space_id,name,live_date,end_date,total_cost) VALUES($1,$2,'2026-12-01','2026-12-08',80) RETURNING id",[l,label+' QR'])).rows[0].id;
+     const campaign=(await q("INSERT INTO campaigns(user_id,name,advertiser,start_date) VALUES($1,$2,$2,'2026-12-01') RETURNING id",[owner,label])).rows[0].id;
+     await q("INSERT INTO qr_campaigns(qr_id,campaign_id,started_at,assigned_at) VALUES($1,$2,'2026-12-01','2026-12-01'),($1,$2,'2026-12-01','2026-12-01')",[qr,campaign]);
+     await q("INSERT INTO organization_advertising_requests(organization_id,location_id,business_name,contact_name,email,phone,destination_url,opportunity_name,status,created_vivid_user_id,created_qr_id,created_campaign_id) VALUES($1,$2,$3,'Test','test@example.invalid','Test','https://example.invalid',$3,'Approved',$4,$5,$6)",[owner===a?f.org:f.foreignOrg,l,label,owner,qr,campaign]);
+     await q("INSERT INTO sponsorship_performance_plans(qr_id,plan,status) VALUES($1,$2,'active')",[qr,plan]);
+     await q("INSERT INTO events(qr_id,campaign_id,type,created_at,value) VALUES($1,$2,'scan','2026-12-04',0),($1,$2,'offer','2026-12-04',0),($1,$2,'conversion','2026-12-04',123)",[qr,campaign]);
+     return {qr,campaign};
+    };
+    const basic=await make(a,f.loc,'Basic sponsor placement','basic'),other=await make(foreign,f.foreignLoc,'Foreign sponsor placement','performance');
+    const path='/advertiser/performance-insights',marketing='/advertiser/marketing-manager',dates='?from=2026-12-01&to=2026-12-08';
+    let response=await request(path+dates,sponsor);assert.equal(response.status,200);
+    let html=await response.text();assert.match(html,/available with Vivid Performance/);assert.match(html,/Basic sponsor placement QR/);assert.doesNotMatch(html,/\$123\.00|Foreign sponsor placement|aw-kpi"><span>Recorded conversions/);
+    response=await request(marketing+dates,sponsor);assert.equal(response.status,200);assert.doesNotMatch(await response.text(),/data-channel-id=/);
+    const premium=await make(a,f.loc,'Performance sponsor placement','performance');
+    response=await request(path+dates,sponsor);assert.equal(response.status,200);html=await response.text();
+    assert.match(html,/Performance sponsor placement/);assert.match(html,/Basic sponsor placement QR/);assert.match(html,/\$123\.00/);assert.match(html,/\$80\.00/);assert.match(html,/1\.54×/);assert.match(html,/Repeat what is working/);assert.doesNotMatch(html,/Foreign sponsor placement|\$246\.00/);
+    assert.match(html,/Recorded conversions<\/span><strong>1<\/strong>/);assert.match(html,/QR scans<\/span><strong>1<\/strong>/);
+    const filtered=await request(path+dates+'&campaign_id='+premium.campaign,sponsor);assert.equal(filtered.status,200);assert.match(await filtered.text(),/Campaign-specific cost has not been allocated|Not available/);
+    assert.equal((await request(path+dates+'&campaign_id='+basic.campaign,sponsor)).status,404);
+    assert.equal((await request(path+dates+'&campaign_id='+other.campaign,sponsor)).status,404);
+    assert.equal((await request(path+dates+'&account='+foreign,sponsor)).status,403);
+    assert.equal((await request(path+dates,cookies['owner-a'])).status,403);
+    assert.equal((await request(path+dates)).status,403);
+    // Persisted (synthetic-only) provider evidence: the other customer's
+    // connection must not be included, and live synchronization is never called.
+    await q(require('../google-ads-readonly-store').SCHEMA);
+    for(const [owner,label,clicks] of [[a,'Review synthetic paid campaign',40],[foreign,'Foreign saved ad campaign',999]]){
+     const connection=(await q("INSERT INTO google_ads_private_connections(owner_user_id,customer_id,account_name,currency_code,account_timezone,status) VALUES($1,$2,$3,'USD','America/New_York','connected') RETURNING id",[owner,String(owner),label])).rows[0].id;
+     const sync=(await q("INSERT INTO google_ads_private_syncs(connection_id,date_from,date_to,status,api_version,started_at) VALUES($1,'2026-12-01','2026-12-08','complete','synthetic',NOW()) RETURNING id",[connection])).rows[0].id;
+     await q("INSERT INTO google_ads_private_daily(connection_id,evidence_date,campaign_id,campaign_name,campaign_status,channel,currency_code,account_timezone,impressions,clicks,cost_micros,conversions,conversion_value,payload_hash,sync_id) VALUES($1,'2026-12-04','1',$2,'ENABLED','SEARCH','USD','America/New_York',2000,$3,12000000,0,0,'synthetic',$4)",[connection,label,clicks,sync]);
+    }
+    response=await request(marketing+dates,sponsor);assert.equal(response.status,200);html=await response.text();
+    assert.match(html,/data-channel-id="google_ads"/);assert.match(html,/data-channel-id="ga4"/);assert.match(html,/Live connections, synchronization and ad spending are disabled/);assert.doesNotMatch(html,/Foreign sponsor placement|Basic sponsor placement<\/td>/);
+    const detail=await request(marketing+dates+'&channel=google_ads',sponsor);assert.equal(detail.status,200);const dh=await detail.text();assert.match(dh,/All marketing platforms/);assert.match(dh,/Review synthetic paid campaign/);assert.match(dh,/40 clicks/);assert.match(dh,/at least 30 reported clicks/);assert.doesNotMatch(dh,/Foreign saved ad campaign|999 clicks/);
+    const overview=await request('/my-setup',sponsor);assert.equal(overview.status,200);const oh=await overview.text();assert.match(oh,/href="\/advertiser\/performance-insights"/);assert.match(oh,/href="\/advertiser\/marketing-manager"/);
+    await q("UPDATE sponsorship_performance_plans SET status='cancelled' WHERE qr_id=$1",[premium.qr]);
+    response=await request(path+dates,sponsor);assert.equal(response.status,200);assert.match(await response.text(),/available with Vivid Performance/);
+   }finally{await q('ROLLBACK');}
+   assert.deepEqual(await financial(),financialBefore,'Advertiser reports do not alter contracts, QR or event records');
+  });
   if(process.env.VIVID_ENTERPRISE_PORTAL==='sandbox-replacement-v1')await t.test('inventory restores a new organization marketplace link without changing existing URLs',async()=>{
    await q('BEGIN');
    try{

@@ -34,6 +34,6 @@ function install(source) {
   source=source.slice(0,locationStart)+location+source.slice(locationEnd);
   const anchor='require("./workflow/routes").mount(app,{q,pool';
   if(source.split(anchor).length!==2)throw Error('Enterprise request context boundary changed.');
-  return require('./active-campaigns').install(source.replace(anchor,'require("./enterprise/portal").mount(app,{q});\n'+anchor));
+  return require('./active-campaigns').install(source.replace(anchor,'require("./enterprise/portal").mount(app,{q});\nrequire("./advertiser/workspace").mount(app,{q});\n'+anchor));
 }
 module.exports={install};

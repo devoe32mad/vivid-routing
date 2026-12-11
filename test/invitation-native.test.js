@@ -62,7 +62,7 @@ test('private invitation continues through native setup, scoped QR routing and a
     currentCookie=cookies(reopened);currentToken=reopenedHtml.match(/name="csrf" value="([^"]+)"/)[1];
    }
    assert.equal(mail.length,0,'review account selection cannot send invitations');
-   assert.deepEqual(await load('./staging/enterprise-review').verifyEntry(origin),['owner','manager','reader'].map(role=>({role,overview:200,refresh:200,builder:200,campaigns:200})));
+   assert.deepEqual(await load('./staging/enterprise-review').verifyEntry(origin),[...['owner','manager','reader'].map(role=>({role,overview:200,refresh:200,builder:200,campaigns:200})),{role:'advertiser',overview:200,insights:200,marketing:200}]);
    assert.equal(mail.length,0,'deployed readiness checks cannot send invitations');
   }
   const login=await request('/org-login','',{email:'owner-a@staging.example.invalid',password,organization_id:f.org});assert.equal(login.status,302);const owner=cookies(login);
