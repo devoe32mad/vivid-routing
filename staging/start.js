@@ -16,10 +16,18 @@ async function bootstrap(pool, prepared) {
     const marker = (await client.query('SELECT * FROM vivid_synthetic_staging WHERE id=1')).rows[0];
     if (marker && marker.marker !== 'synthetic-only-v1') throw Error('Staging marker mismatch.');
     if (marker && marker.schema_hash !== prepared.schemaHash) {
-      const addition = prepared.statements.filter(sql => /^ALTER TABLE organization_opportunities ADD COLUMN IF NOT EXISTS advertising_type TEXT,\s*ADD COLUMN IF NOT EXISTS qr_cta TEXT,\s*ADD COLUMN IF NOT EXISTS stock_artwork_key TEXT\s*$/.test(sql));
-      const previousHash = crypto.createHash('sha256').update(prepared.statements.filter(sql => !addition.includes(sql)).join('\n')).digest('hex');
-      if (addition.length !== 1 || marker.schema_hash !== previousHash) throw Error('Unapproved staging schema version mismatch.');
-      await client.query(addition[0]);
+      // Allow only the two reviewed additive inventory migrations in this synthetic database.
+      const reviewed = [
+        /^ALTER TABLE organization_opportunities ADD COLUMN IF NOT EXISTS advertising_type TEXT,\s*ADD COLUMN IF NOT EXISTS qr_cta TEXT,\s*ADD COLUMN IF NOT EXISTS stock_artwork_key TEXT\s*$/,
+        /^ALTER TABLE organization_opportunities ADD COLUMN IF NOT EXISTS inventory_batch_key TEXT\s*$/
+      ];
+      const candidates = reviewed.map(pattern=>prepared.statements.filter(sql=>pattern.test(sql)));
+      if (candidates.some(items=>items.length!==1)) throw Error('Unapproved staging schema version mismatch.');
+      const hashWithout=items=>crypto.createHash('sha256').update(prepared.statements.filter(sql=>!items.includes(sql)).join('\n')).digest('hex');
+      const transitions=[candidates[1],candidates[0],candidates.flat()];
+      const additions=transitions.find(items=>hashWithout(items)===marker.schema_hash);
+      if (!additions) throw Error('Unapproved staging schema version mismatch.');
+      for (const addition of additions) await client.query(addition);
       await client.query('UPDATE vivid_synthetic_staging SET schema_hash=$1 WHERE id=1',[prepared.schemaHash]);
     }
     if (!marker) {

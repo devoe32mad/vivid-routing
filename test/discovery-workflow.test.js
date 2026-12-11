@@ -51,12 +51,12 @@ test('discovery and reviewed suggestions preserve identity, scope, optional CRM 
  // Changed inventory invalidates suggestions, even if the plan version did not change.
  html=await(await get('owner-a',planPath)).text();generate={...hidden(html),confirm_generate:'yes'};await post('owner-a','/org-campaign-plans/'+p.id+'/suggest'+base,generate);proposal=(await q('SELECT * FROM organization_outreach_proposals ORDER BY id DESC')).rows[0];await q('UPDATE organization_opportunities SET price=1100 WHERE id=$1',[f.inventory]);
  assert.equal((await post('owner-a','/org-campaign-plans/'+p.id+'/suggestions/'+proposal.id+'/apply'+base,{...generate,confirm_apply:'yes'})).status,409);
- // CRM-off still saves a reviewed plan without native opportunity/task creation.
+ // CRM-off hides the CRM workspace but still creates the native opportunity/task on review.
  await q('INSERT INTO organization_workflow_settings(organization_id,crm_enabled) VALUES($1,false)',[f.org]);
  html=await(await get('owner-a',planPath)).text();const valid={...hidden(html),owner_user_id:changed.owner_user_id,quoted_price:changed.quoted_price,estimated_total:changed.estimated_total,pricing_unit:changed.pricing_unit,term_length:changed.term_length,term_unit:changed.term_unit,recipient_email:'checked@example.invalid',email_subject:'Reviewed terms',email_body:'Reviewed terms only',action:'review',confirm_review:'yes'};
- assert.equal((await post('owner-a','/org-campaign-plans/'+p.id+base,valid)).status,303);assert.equal(await count('advertiser_sales_opportunities'),originalOps);
+ assert.equal((await post('owner-a','/org-campaign-plans/'+p.id+base,valid)).status,303);assert.equal(await count('advertiser_sales_opportunities'),originalOps+1);
  assert.equal((await q('SELECT status FROM organization_campaign_plans WHERE id=$1',[p.id])).rows[0].status,'Reviewed');
- // Enabling CRM and explicitly reviewing then creates one native link, without a second advertiser.
+ // Enabling CRM and reviewing again retains the link, without a second opportunity or advertiser.
  await q('UPDATE organization_workflow_settings SET crm_enabled=true WHERE organization_id=$1',[f.org]);html=await(await get('owner-a',planPath)).text();assert.equal((await post('owner-a','/org-campaign-plans/'+p.id+base,{...valid,...hidden(html)})).status,303);assert.equal(await count('advertiser_sales_opportunities'),originalOps+1);
  const linked=(await q('SELECT * FROM organization_campaign_plans WHERE id=$1',[p.id])).rows[0];assert.ok(linked.sales_opportunity_id);assert.equal(await count('advertisers'),originalAds+1);
  // Failures have a durable, non-sensitive receipt and leave stored drafts alone.

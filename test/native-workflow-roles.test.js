@@ -29,7 +29,7 @@ test('native workflow keeps organization roles, plan ownership and linked report
   const existingInventory=(await q("INSERT INTO organization_opportunities(organization_id,space_id,title,price,status,is_active) VALUES($1,$2,'Existing contracted placement',2500,'Sold',true) RETURNING id",[f.org,f.loc])).rows[0].id;
   await q("INSERT INTO contracts(organization_id,advertiser_id,location_id,opportunity_id,contract_name,total_contract_value,status,start_date,end_date) VALUES($1,$2,$3,$4,'Existing synthetic contract',2500,'Active','2026-12-01','2027-11-30')",[f.org,f.sponsorIds[0],f.loc,existingInventory]);
   const filename=path.join(root,'.native-workflow-roles.cjs'),native=new Module(filename,module);native.filename=filename;native.paths=Module._nodeModulePaths(root);
-  native.require=name=>name==='pg'?{Pool:LocalPool}:name==='connect-pg-simple'?()=>TrackedStore:load(name);
+  native.require=name=>name==='pg'?{Pool:LocalPool}:name==='connect-pg-simple'?()=>TrackedStore:name==='resend'?{Resend:class {constructor(){this.emails={send:async()=>({data:{id:'synthetic-inventory-notice'}})};}}}:load(name);
   native._compile(require('./helpers/runtime-source')(prepared,root),filename);
   server=await new Promise(resolve=>{const s=native.exports.app.listen(0,'127.0.0.1',()=>resolve(s));});
   const origin='http://127.0.0.1:'+server.address().port;
@@ -186,6 +186,43 @@ test('native workflow keeps organization roles, plan ownership and linked report
     const customPhoto=await request('/org-opportunity/'+r.id+'/photo');assert.ok(Buffer.from(await customPhoto.arrayBuffer()).equals(bytes),'uploaded photo remains authoritative');
     const custom=await request(link);assert.doesNotMatch(await custom.text(),/Illustrative stock artwork — actual placement may differ/);
     const digital=await post('/org-opportunity/edit/'+r.id,{...fields,advertising_type:'web',sponsorship_image_source:'keep'});assert.equal(digital.status,302,await digital.text());const digitalHtml=await(await request(link)).text();assert.match(digitalHtml,/More Than a Sponsorship/);assert.doesNotMatch(digitalHtml,/Non-scannable sample QR/);
+   }finally{await q('ROLLBACK');}
+  });
+  if(process.env.VIVID_ENTERPRISE_PORTAL==='sandbox-replacement-v1')await t.test('quantity, term presets, duplicate and grouped availability preserve independent placement records',async()=>{
+   await q('BEGIN');
+   try{
+    const b={organization_id:f.org,space_id:f.loc,program_id:'',title:'Bulk fence inventory QA',category:'Athletics',description:'Synthetic batch',price:1500,pricing_unit:'Per Year',term_preset:'1:Years',placement_quantity:3,status:'Available',display_order:1,advertising_type:'fence',sponsorship_image_source:'keep'};
+    const create=async(fields,cookie=cookies['owner-a'])=>{const form=new FormData();for(const [k,v] of Object.entries(fields))form.append(k,String(v));return fetch(origin+'/org-opportunity/new',{method:'POST',redirect:'manual',headers:{cookie,'x-forwarded-proto':'https'},body:form});};
+    const page=await request('/org-opportunity/new'+base+'&space_id='+f.loc,cookies['owner-a']);const html=await page.text();assert.match(html,/Number of Available Placements/);assert.match(html,/Sponsorship Term/);assert.match(html,/1:Years" selected/);
+    assert.equal((await create({...b,placement_quantity:0})).status,400);assert.equal((await create({...b,placement_quantity:101})).status,400);assert.equal((await create({...b,term_preset:'invalid'})).status,400);
+    assert.equal((await create(b,cookies['reader-a'])).status,403);
+    const made=await create(b);assert.equal(made.status,302,await made.text());
+    const rows=async()=> (await q('SELECT * FROM organization_opportunities WHERE organization_id=$1 AND title=$2 ORDER BY id',[f.org,b.title])).rows;
+    const r=await rows();assert.equal(r.length,3);assert.equal(new Set(r.map(x=>x.inventory_batch_key)).size,1);assert.ok(r.every(x=>x.inventory_batch_key&&x.qr_id===null&&x.suggested_term_length===1&&x.suggested_term_unit==='Years'));
+    const dup=await request('/org-opportunity/duplicate/'+r[0].id,cookies['owner-a'],{organization_id:f.org});assert.equal(dup.status,302,await dup.text());assert.equal((await rows()).length,4);
+    assert.equal((await request('/org-opportunity/duplicate/'+r[0].id,cookies['reader-a'],{organization_id:f.org})).status,403);
+    const int=await request('/org-marketplace'+base+'&location_id='+f.loc,cookies['owner-a']);const inHtml=await int.text();assert.match(inHtml,new RegExp('href="/org-opportunity/edit/'+r[0].id+'[^"]*" style="color:inherit'));
+    const slug=(await q('SELECT slug FROM organizations WHERE id=$1',[f.org])).rows[0].slug;
+    assert.ok(slug);
+    const root='/advertise/'+slug,location=root+'/location/'+f.loc+'?program_id=all';
+    for(const link of [root,location]){const p=await request(link);assert.equal(p.status,200);const h=await p.text();assert.match(h,/4 placements available/);assert.equal((h.match(/<h[23][^>]*>\s*Bulk fence inventory QA\s*<\/h[23]>/g)||[]).length,1);}
+    const submit=root+'/location/'+f.loc+'/opportunity/'+r[0].id+'/submit';
+    const form={business_name:'Synthetic bulk advertiser',contact_name:'Synthetic contact',email:'batch-test@staging.example.invalid',phone:'0000000000',destination_url:'https://example.invalid',approval_acknowledgement:'yes'};
+    const sent=await Promise.all([request(submit,'',form),request(submit,'',{...form,email:'second-test@staging.example.invalid'})]);
+    const results=sent.map(x=>x.status).sort();assert.equal(results.filter(x=>x===302||x===303).length,1,JSON.stringify(results));assert.ok(results.some(x=>x===404||x===409),JSON.stringify(results));
+    assert.equal((await q('SELECT count(*)::int AS n FROM organization_advertising_requests WHERE opportunity_id=$1',[r[0].id])).rows[0].n,1);
+    assert.equal((await rows()).filter(x=>x.status==='Available').length,3);
+    const pub=await request(root);assert.match(await pub.text(),/3 placements available/);
+    const edit=new FormData();for(const [k,v] of Object.entries({...b,placement_quantity:1}))edit.append(k,String(v));
+    const editPending=await fetch(origin+'/org-opportunity/edit/'+r[0].id,{method:'POST',redirect:'manual',headers:{cookie:cookies['owner-a'],'x-forwarded-proto':'https'},body:edit});assert.equal(editPending.status,302,await editPending.text());
+    assert.equal((await rows())[0].status,'Pending','editing a reserved placement cannot reopen it');
+    const changed=new FormData();for(const [k,v] of Object.entries({...b,placement_quantity:1,price:1800}))changed.append(k,String(v));
+    const editVariant=await fetch(origin+'/org-opportunity/edit/'+r[1].id,{method:'POST',redirect:'manual',headers:{cookie:cookies['owner-a'],'x-forwarded-proto':'https'},body:changed});assert.equal(editVariant.status,302,await editVariant.text());
+    const variants=await(await request(root)).text();assert.match(variants,/2 placements available/);assert.match(variants,/1 placement available/);
+
+    const form2=new FormData();for(const [k,v] of Object.entries({...b,title:'Custom term QA',placement_quantity:1,term_preset:'custom',suggested_term_length:2,suggested_term_unit:'Issues'}))form2.append(k,String(v));
+    const custom=await fetch(origin+'/org-opportunity/new',{method:'POST',redirect:'manual',headers:{cookie:cookies['owner-a'],'x-forwarded-proto':'https'},body:form2});assert.equal(custom.status,302,await custom.text());
+    assert.equal((await q("SELECT suggested_term_unit FROM organization_opportunities WHERE title='Custom term QA' AND organization_id=$1",[f.org])).rows[0].suggested_term_unit,'Issues');
    }finally{await q('ROLLBACK');}
   });
   await t.test('anonymous Revenue Pipeline requests fail as access denials without querying another organization',async()=>{

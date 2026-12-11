@@ -395,7 +395,9 @@ module.exports = function installOrgInventoryHierarchy(
           (selectedProgram ? '<span>›</span><a href="/org-marketplace?organization_id=' + organizationId + '&program_id=' + selectedProgramId + '" style="color:#176b3a;text-decoration:none;font-weight:bold;">' + escapeHtml(selectedProgram.name) + '</a>' : '') +
           '<span>›</span><strong style="color:#073b22;">' + escapeHtml(heading) + '</strong>';
 
+        const canEditInventory = !require("./enterprise/portal").enabled() || (await require("./workflow/access").access(req,q,organizationId)).canEdit;
         cards = opportunities.map(item => {
+          const editHref = "/org-opportunity/edit/" + item.id + "?organization_id=" + organizationId;
           const priceValue = Number(item.price ?? item.annual_price ?? 0);
           const priceText =
             priceValue > 0
@@ -412,24 +414,24 @@ module.exports = function installOrgInventoryHierarchy(
               return '<a href="' + escapeHtml(href) + '" style="color:#176b3a;text-decoration:underline;">' + escapeHtml(sponsor.name) + '</a>';
             }).join(', ') : 'Sponsor not linked') + '</div>';
 
-          return '<div class="marketplace-card" style="height:100%;">' +
+          return '<div class="marketplace-card" style="height:100%;' + (canEditInventory ? 'cursor:pointer;' : '') + '"' + (canEditInventory ? ' onclick="if(!event.target.closest(\'a,button,input,form,select,textarea\'))window.location.href=\'' + editHref + '\'"' : '') + '>' +
             (item.has_photo
-              ? '<img src="/org-opportunity/' + item.id + '/photo" alt="" style="width:100%;height:180px;object-fit:cover;border-radius:12px;margin-bottom:16px;">'
+              ? (canEditInventory ? '<a href="' + editHref + '" aria-label="Edit sponsorship image">' : '') + '<img src="/org-opportunity/' + item.id + '/photo" alt="" style="width:100%;height:180px;object-fit:cover;border-radius:12px;margin-bottom:16px;">' + (canEditInventory ? '</a>' : '')
               : '') +
             '<div style="font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:#65776b;font-weight:bold;">Sponsorship Opportunity</div>' +
-            '<h3 style="font-size:21px;margin:7px 0 9px;">' + escapeHtml(item.title) + '</h3>' +
+            '<h3 style="font-size:21px;margin:7px 0 9px;">' + (canEditInventory ? '<a href="' + editHref + '" style="color:inherit;text-decoration:none;">' + escapeHtml(item.title) + '</a>' : escapeHtml(item.title)) + '</h3>'  +
             '<div style="font-size:14px;color:#65776b;line-height:1.5;min-height:42px;">' + escapeHtml(item.category || "") + '</div>' +
             '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:14px;">' +
             '<strong>' + escapeHtml(priceText) + '</strong>' + badge(item.status) +
             '</div>' +
             sponsorLine +
             '<div data-responsibility-kind="opportunity" data-responsibility-id="' + Number(item.id) + '"></div>' +
-            '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px;padding-top:14px;border-top:1px solid #e7eee7;">' +
+            (canEditInventory ? '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px;padding-top:14px;border-top:1px solid #e7eee7;">' +
             '<a class="marketplace-btn" href="/org-opportunity/edit/' + item.id + '?organization_id=' + organizationId + '" style="margin:0;padding:8px 12px;font-size:12px;">Edit Opportunity</a>' +
             '<form method="POST" action="/org-opportunity/duplicate/' + item.id + '" style="margin:0;" onsubmit="return confirm(\'Duplicate this opportunity?\');">' +
             '<input type="hidden" name="organization_id" value="' + organizationId + '">' +
             '<button class="marketplace-btn secondary" type="submit" style="margin:0;padding:8px 12px;font-size:12px;">Duplicate</button>' +
-            '</form></div>' +
+            '</form></div>' : '') +
             '</div>';
         }).join("");
       }

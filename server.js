@@ -1,3 +1,4 @@
+const sponsorshipInventory = require("./sponsorship-inventory");
 const sponsorshipArtwork = require("./sponsorship-artwork");
 const express = require("express");
 const session = require("express-session");
@@ -5323,6 +5324,7 @@ await q(`
 await q(`ALTER TABLE organization_opportunities ADD COLUMN IF NOT EXISTS advertising_type TEXT,
   ADD COLUMN IF NOT EXISTS qr_cta TEXT,
   ADD COLUMN IF NOT EXISTS stock_artwork_key TEXT`);
+await q(`ALTER TABLE organization_opportunities ADD COLUMN IF NOT EXISTS inventory_batch_key TEXT`);
 
 /*
   Give the SJN Magazine program real public inventory for
@@ -65579,50 +65581,8 @@ ${sponsorshipArtwork.uploadForm({},false)}
 </select>
 </div>
 
-<div>
-  <label style="
-    display:block;
-    font-weight:bold;
-    margin-bottom:7px;
-  ">
-    Suggested Term Length
-  </label>
-
-  <input
-    type="number"
-    name="suggested_term_length"
-    min="1"
-    step="1"
-   value="12"
-    required
-    style="margin:0;"
-  >
-</div>
-
-<div>
-  <label style="
-    display:block;
-    font-weight:bold;
-    margin-bottom:7px;
-  ">
-    Suggested Term Unit
-  </label>
-
-<select
-  name="suggested_term_unit"
-  style="margin:0;"
->
-  <option value="Days">Days</option>
-  <option value="Weeks">Weeks</option>
-  <option value="Months" selected>Months</option>
-  <option value="Quarters">Quarters</option>
-  <option value="Years">Years</option>
-  <option value="Campaigns">Campaigns</option>
-  <option value="Events">Events</option>
-  <option value="Issues">Issues</option>
-  <option value="Custom">Custom</option>
-</select>
-</div>
+${sponsorshipInventory.termForm()}
+${sponsorshipInventory.quantityForm()}
 
     <div>
       <label style="
@@ -65817,13 +65777,9 @@ const photoFileName =
         req.body.pricing_unit || ""
       ).trim();
 
-      const suggestedTermLength = Number(
-        req.body.suggested_term_length
-      );
-
-      const suggestedTermUnit = String(
-        req.body.suggested_term_unit || ""
-      ).trim();
+      const parsedTerm = sponsorshipInventory.term(req.body);
+      const suggestedTermLength = parsedTerm.length;
+      const suggestedTermUnit = parsedTerm.unit;
 
       const status = String(
         req.body.status || "Available"
@@ -65838,6 +65794,9 @@ const photoFileName =
           ? null
           : Number(req.body.qr_id);
 
+      const placementQuantity = sponsorshipInventory.quantity(req.body);
+      if (!placementQuantity) return res.status(400).send("Enter a whole number of placements from 1 to 100.");
+      if (placementQuantity > 1 && (qrId !== null || status !== "Available")) return res.status(400).send("Multiple placements must be available and have no existing QR assigned.");
       /*
         Validate organization and location IDs.
       */
@@ -66079,6 +66038,7 @@ if (
       }
 
       
+      if (!await sponsorshipInventory.mayEdit(req,q,organizationId,spaceId)) return res.status(403).send("You cannot edit this location's inventory.");
       const createdBy =
         req.session.orgUser?.id ||
         req.session.user?.id ||
@@ -66102,7 +66062,7 @@ if (
             photo_data,
             photo_mime_type,
             photo_file_name,
-            advertising_type, qr_cta, stock_artwork_key,
+            advertising_type, qr_cta, stock_artwork_key, inventory_batch_key,
 
             price,
             annual_price,
@@ -66117,7 +66077,7 @@ if (
             created_at,
             updated_at
           )
-          VALUES (
+          SELECT
             $1,
             $2,
             $3,
@@ -66129,7 +66089,7 @@ if (
             $8,
             $9,
             $10,
-            $18, $19, NULLIF($20,''),
+            $18, $19, NULLIF($20,''), $22,
 
             $11,
             $11,
@@ -66143,7 +66103,7 @@ if (
             $17,
             CURRENT_TIMESTAMP,
             CURRENT_TIMESTAMP
-          )
+          FROM generate_series(1,$21::int)
         `,
         [
           organizationId,          // $1
@@ -66166,7 +66126,7 @@ if (
           status,                  // $15
           displayOrder,            // $16
           createdBy,               // $17
-          artworkFields.type, artworkFields.cta, artworkFields.stockKey
+          artworkFields.type, artworkFields.cta, artworkFields.stockKey, placementQuantity, placementQuantity > 1 ? crypto.randomUUID() : null
         ]
       );
     
@@ -66294,81 +66254,31 @@ app.post(
         );
       }
 
-  const copyTitle =
-  source.title;
-
-  
-         
-
-      const createdBy =
-        req.session.orgUser?.id ||
-        req.session.user?.id ||
-        null;
-
-      await q(`
+      if (!await sponsorshipInventory.mayEdit(req,q,organizationId,spaceId)) return res.status(403).send("You cannot edit this location's inventory.");
+      const createdBy = req.session.orgUser?.id || req.session.user?.id || null;
+      // Copy the placement, never its QR, sponsor, contract or active request.
+      // The single statement assigns a shared batch to original and copy atomically.
+      const duplicate = await q(`
+        WITH source AS (
+          UPDATE organization_opportunities
+          SET inventory_batch_key=COALESCE(inventory_batch_key,$4)
+          WHERE id=$1 AND organization_id=$2 AND space_id=$3 AND COALESCE(is_active,true)
+          RETURNING *
+        )
         INSERT INTO organization_opportunities (
-                    organization_id,
-          space_id,
-          program_id,
-          qr_id,
-          title,
-          description,
-          category,
+          organization_id, space_id, program_id, qr_id, title, description, category,
           advertising_type, qr_cta, stock_artwork_key, photo_data, photo_mime_type, photo_file_name,
-          price,
-          annual_price,
-          pricing_unit,
-          suggested_term_length,
-          suggested_term_unit,
-          status,
-          display_order,
-          is_active,
-          created_by,
-          created_at,
-          updated_at
-        )
-
-                VALUES (
-          $1,
-          $2,
-          $3,
-          NULL,
-          $4,
-          $5,
-          $6,
-          $13,$14,$15,$16,$17,$18,
-          $7,
-          $7,
-          $8,
-          $9,
-          $10,
-          'Available',
-          $11,
-          true,
-          $12,
-          CURRENT_TIMESTAMP,
-          CURRENT_TIMESTAMP
-        )
-          
-        
-      `, [
-                organizationId,
-        spaceId,
-        source.program_id || null,
-        copyTitle,
-        source.description || null,
-        source.category || null,
-        Number(source.price || 0),
-        source.pricing_unit,
-        Number(
-          source.suggested_term_length || 1
-        ),
-        source.suggested_term_unit,
-        Number(
-          source.display_order || 1
-        ) + 1,
-        createdBy, source.advertising_type, source.qr_cta, source.stock_artwork_key, source.photo_data, source.photo_mime_type, source.photo_file_name
-      ]);
+          price, annual_price, pricing_unit, suggested_term_length, suggested_term_unit,
+          opportunity_group, placement, available_from, available_until, inventory_batch_key,
+          status, display_order, is_active, created_by, created_at, updated_at
+        ) SELECT organization_id,space_id,program_id,NULL,title,description,category,
+          advertising_type,qr_cta,stock_artwork_key,photo_data,photo_mime_type,photo_file_name,
+          price,annual_price,pricing_unit,suggested_term_length,suggested_term_unit,
+          opportunity_group,placement,available_from,available_until,inventory_batch_key,
+          'Available',COALESCE(display_order,1)+1,true,$5,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP
+        FROM source RETURNING id
+      `,[opportunityId,organizationId,spaceId,crypto.randomUUID(),createdBy]);
+      if (!duplicate.rows.length) return res.status(404).send("Advertising opportunity not found.");
 
       return res.redirect(
         `/org-marketplace?organization_id=${organizationId}&location_id=${spaceId}`
@@ -66495,6 +66405,8 @@ SELECT
           "Active advertising opportunity not found."
         );
       }
+
+      if (!await sponsorshipInventory.mayEdit(req,q,organizationId,opportunity.space_id)) return res.status(403).send("You cannot edit this location's inventory.");
 
       /*
         Load optional QR placements belonging only
@@ -66837,68 +66749,7 @@ ${sponsorshipArtwork.uploadForm(opportunity,true)}
   </select>
 </div>
 
-<div>
-  <label style="
-    display:block;
-    font-weight:bold;
-    margin-bottom:7px;
-  ">
-    Suggested Term Length
-  </label>
-
-  <input
-    type="number"
-    name="suggested_term_length"
-    min="1"
-    step="1"
-    value="${Number(
-      opportunity.suggested_term_length || 12
-    )}"
-    required
-    style="margin:0;"
-  >
-</div>
-
-<div>
-  <label style="
-    display:block;
-    font-weight:bold;
-    margin-bottom:7px;
-  ">
-    Suggested Term Unit
-  </label>
-
-  <select
-    name="suggested_term_unit"
-    style="margin:0;"
-  >
-    ${[
-      "Days",
-      "Weeks",
-      "Months",
-      "Quarters",
-      "Years",
-      "Campaigns",
-      "Events",
-      "Issues",
-      "Custom"
-    ].map(unit => `
-      <option
-        value="${unit}"
-        ${
-          String(
-            opportunity.suggested_term_unit ||
-            "Months"
-          ) === unit
-            ? "selected"
-            : ""
-        }
-      >
-        ${unit}
-      </option>
-    `).join("")}
-  </select>
-</div>
+${sponsorshipInventory.termForm(opportunity)}
 
                     <div>
                       <label style="
@@ -66937,7 +66788,9 @@ ${sponsorshipArtwork.uploadForm(opportunity,true)}
                         Availability
                       </label>
 
-                      <select
+                      ${["Pending","Approved","Sold","Closed"].includes(opportunity.status)
+                        ? `<strong>${escapeHtml(opportunity.status)}</strong><input type="hidden" name="status" value="Unavailable"><p style="font-size:13px;color:#65776b">Managed through the advertising request and contract workflow.</p>`
+                        : `                      <select
                         name="status"
                         style="margin:0;"
                       >
@@ -66973,7 +66826,8 @@ ${sponsorshipArtwork.uploadForm(opportunity,true)}
                         >
                           Unavailable
                         </option>
-                      </select>
+                      </select>`}
+
                     </div>
 
                     <div>
@@ -67121,13 +66975,9 @@ const pricingUnit = String(
   req.body.pricing_unit || ""
 ).trim();
 
-const suggestedTermLength = Number(
-  req.body.suggested_term_length
-);
-
-const suggestedTermUnit = String(
-  req.body.suggested_term_unit || ""
-).trim();
+const parsedTerm = sponsorshipInventory.term(req.body);
+      const suggestedTermLength = parsedTerm.length;
+      const suggestedTermUnit = parsedTerm.unit;
 
       const status = String(
         req.body.status || "Available"
@@ -67252,6 +67102,7 @@ if (!allowedTermUnits.includes(suggestedTermUnit)) {
         Confirm the opportunity belongs to this
         organization and location.
       */
+      if (!await sponsorshipInventory.mayEdit(req,q,organizationId,spaceId)) return res.status(403).send("You cannot edit this location's inventory.");
       const currentResult = await q(`
         SELECT
           oo.id,
@@ -67379,7 +67230,7 @@ if (!allowedTermUnits.includes(suggestedTermUnit)) {
             suggested_term_length = $11,
             suggested_term_unit = $12,
 
-            status = $13,
+            status = CASE WHEN LOWER(TRIM(status)) IN ('pending','approved','sold','closed') THEN status ELSE $13 END,
             display_order = $14,
             updated_at = CURRENT_TIMESTAMP
 
@@ -67805,6 +67656,7 @@ app.get(
               `
                 SELECT
                   oo.id,
+                  ${sponsorshipInventory.publicColumns}
                   oo.space_id,
                   s.name AS location_name,
                   oo.photo_data IS NOT NULL AS has_photo, oo.advertising_type, oo.stock_artwork_key,
@@ -67916,7 +67768,7 @@ app.get(
           : sjnOpportunitiesResult.rows.length
             ? `
               <div class="marketplace-opportunity-grid">
-                ${sjnOpportunitiesResult.rows
+                ${sponsorshipInventory.publicGroups(sjnOpportunitiesResult.rows)
                   .map(opportunity => `
                     <a
                       class="marketplace-opportunity-card"
@@ -67975,6 +67827,7 @@ app.get(
                             : ""
                         }
 
+                        ${opportunity.available_quantity ? `<p style="color:#176b3a;font-weight:bold;margin:10px 0">${sponsorshipInventory.availability(opportunity)}</p>` : ""}
                         <div class="marketplace-card-footer">
                           <div>
                             <strong>${escapeHtml(
@@ -69317,6 +69170,7 @@ app.get(
        await q(`
         SELECT
           oo.id,
+          ${sponsorshipInventory.publicColumns}
           oo.program_id,
           oo.photo_data IS NOT NULL AS has_photo, oo.advertising_type, oo.stock_artwork_key,
           p.name AS program_name,
@@ -69447,7 +69301,7 @@ app.get(
       ]);
 
       const opportunities =
-        opportunitiesResult.rows;
+        sponsorshipInventory.publicGroups(opportunitiesResult.rows);
 
       const formatMoney = value => {
         const amount = Number(value);
@@ -69743,6 +69597,7 @@ app.get(
                     `Available through ${availableUntil}`;
                 }
 
+                if (opportunity.available_quantity) availabilityText = sponsorshipInventory.availability(opportunity);
                                 return `
                   <article
                     role="link"
@@ -73149,6 +73004,15 @@ if (duplicateRequest) {
   );
 }
       const insertResult = await q(`
+        WITH claimed AS (
+          UPDATE organization_opportunities
+          SET status='Pending',updated_at=CURRENT_TIMESTAMP
+          WHERE id=$3 AND organization_id=$1 AND space_id=$2
+            AND COALESCE(is_active,true) AND status='Available'
+            AND (available_from IS NULL OR available_from<=CURRENT_DATE)
+            AND (available_until IS NULL OR available_until>=CURRENT_DATE)
+          RETURNING id
+        )
         INSERT INTO organization_advertising_requests (
           organization_id,
           location_id,
@@ -73181,7 +73045,7 @@ if (duplicateRequest) {
           updated_at
         )
 
-        VALUES (
+        SELECT
           $1,
           $2,
           $3,
@@ -73211,8 +73075,7 @@ if (duplicateRequest) {
           NOW(),
           NOW(),
           NOW()
-        )
-
+        FROM claimed
         RETURNING id
       `, [
         organization.id,
@@ -73241,25 +73104,8 @@ if (duplicateRequest) {
         opportunity.suggested_term_unit || null
       ]);
 
-const requestId =
-  insertResult.rows[0].id;
-
-await q(`
-  UPDATE organization_opportunities
-
-  SET
-    status = 'Pending',
-    updated_at = CURRENT_TIMESTAMP
-
-  WHERE id = $1
-    AND organization_id = $2
-    AND space_id = $3
-    AND COALESCE(is_active, true) = true
-`, [
-  opportunity.id,
-  organization.id,
-  location.id
-]);
+if (!insertResult.rows.length) return res.status(409).send("This placement was just reserved. Return to the Marketplace to view the remaining opportunities.");
+const requestId = insertResult.rows[0].id;
 
 const requestReference =
   `${organization.slug.toUpperCase()}-${String(

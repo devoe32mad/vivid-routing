@@ -55,7 +55,14 @@ test('native schema initializes synthetic records once and preserves them on res
     await db.query("UPDATE advertisers SET next_action='Keep this saved work' WHERE id=1");
     const changed=await require('../staging/recovery').inspect(client);
     assert.notEqual(changed.fixtureHash,baseline.fixtureHash);
+    // Simulate the immediately preceding deployed synthetic schema, including preserved fixture content.
+    const oldStatements=prepared.statements.filter(sql=>!sql.includes('ADD COLUMN IF NOT EXISTS inventory_batch_key TEXT'));
+    const oldHash=require('node:crypto').createHash('sha256').update(oldStatements.join('\n')).digest('hex');
+    await db.query('ALTER TABLE organization_opportunities DROP COLUMN inventory_batch_key');
+    await db.query('UPDATE vivid_synthetic_staging SET schema_hash=$1 WHERE id=1',[oldHash]);
     await bootstrap(pool,prepared);
+    await db.query('SELECT inventory_batch_key FROM organization_opportunities LIMIT 0');
+    assert.equal((await db.query('SELECT schema_hash FROM vivid_synthetic_staging WHERE id=1')).rows[0].schema_hash,prepared.schemaHash);
     assert.equal((await require('../staging/recovery').inspect(client)).fixtureHash,changed.fixtureHash);
     assert.equal((await db.query('SELECT next_action FROM advertisers WHERE id=1')).rows[0].next_action,'Keep this saved work');
     assert.equal((await db.query('SELECT count(*)::int n FROM users')).rows[0].n,6);
