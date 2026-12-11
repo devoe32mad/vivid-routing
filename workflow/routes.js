@@ -25,7 +25,10 @@ function mount(app,{q,pool,providers={}}){
  const result=await query(`INSERT INTO organization_workflow_settings(organization_id,crm_enabled,updated_by) SELECT $1,$2,$3 WHERE $4::int=0 ON CONFLICT DO NOTHING RETURNING version`,[s.organizationId,enabled,s.actor,version]);
  const updated=version===0?result:await query('UPDATE organization_workflow_settings SET crm_enabled=$1,version=version+1,updated_by=$2,updated_at=now() WHERE organization_id=$3 AND version=$4 RETURNING version',[enabled,s.actor,s.organizationId,version]);
  if(!updated.rows.length)throw fail('Preferences changed since this page opened. Reload before saving.',409);
- await query('INSERT INTO organization_workflow_settings_audit(organization_id,crm_enabled,version,updated_by) VALUES($1,$2,$3,$4)',[s.organizationId,enabled,updated.rows[0].version,s.actor]);return view.url(s,'/org-sponsors');});res.redirect(303,target);}));
+ await query('INSERT INTO organization_workflow_settings_audit(organization_id,crm_enabled,version,updated_by) VALUES($1,$2,$3,$4)',[s.organizationId,enabled,updated.rows[0].version,s.actor]);
+ const params={};if(['all','mine'].includes(req.body.return_view))params.view=req.body.return_view;
+ for(const k of ['from','to'])if(typeof req.body['return_'+k]==='string'&&validDate(req.body['return_'+k])&&req.body['return_'+k])params[k]=req.body['return_'+k];
+ return view.url(s,req.body.crm_return_page==='overview'?'/org-organization/'+s.organizationId:'/org-sponsors',params);});res.redirect(303,target);}));
  for(const kind of ['opportunity','task'])app.post('/org-workflow/'+kind+'/:id',handle(async(req,res)=>{checkToken(req);const target=await transaction(pool,async query=>{const s=await access(req,query);if(!s.canEdit)throw fail('Your account has read-only access.');const d=await data.load(query,s);if(!d.settings.crm_enabled)throw fail('CRM is off for this organization.',409);const rows=kind==='opportunity'?d.opportunities:d.tasks,r=rows.find(x=>Number(x.id)===id(req.params.id));if(!r)throw fail('Record not found in your permitted locations.',404);if(String(req.body.version)!==r.version)throw fail('This record changed since you opened it. Reload before saving.',409);
  let result,description;
  if(kind==='opportunity'){
@@ -43,4 +46,4 @@ function mount(app,{q,pool,providers={}}){
  require('./campaign-routes').mount(app,{q,pool,token,checkToken,transaction,providers});
  require('./discovery-routes').mount(app,{q,pool,token,checkToken,transaction,providers});
 }
-module.exports={mount,transaction};
+module.exports={mount,transaction,token};

@@ -266,6 +266,34 @@ test('native workflow keeps organization roles, plan ownership and linked report
    assert.equal((await request('/org-organization/'+f.org+base)).status,403);
    assert.deepEqual(await financial(),financialBefore);
   });
+  if(process.env.VIVID_ENTERPRISE_PORTAL==='sandbox-replacement-v1')await t.test('prominent CRM toggle works on both pages and preserves records and permissions',async()=>{
+   const snapshot=async()=>({sponsors:(await q('SELECT * FROM advertisers ORDER BY id')).rows,opportunities:(await q('SELECT * FROM advertiser_sales_opportunities ORDER BY id')).rows,tasks:(await q('SELECT * FROM advertiser_relationship_tasks ORDER BY id')).rows,financial:await financial()});
+   const before=await snapshot(),owner=cookies['owner-a'];
+   try{
+   const toggleForm=html=>html.match(/<form class="wf-crm-toggle-form"[\s\S]*?<\/form>/)?.[0];
+   const scope=base+'&location_id='+f.loc+'&view=mine';
+   const pipeline='/org-sponsors'+scope,overview='/org-organization/'+f.org+scope;
+   const formPath=form=>form.match(/action="([^"]+)"/)?.[1].replaceAll('&amp;','&');
+   let page=await(await request(pipeline,owner)).text(),form=toggleForm(page);
+   assert.ok(form);assert.ok(page.indexOf('data-crm-control')<page.indexOf('Sales stages'));assert.match(form,/role="switch" aria-label="CRM" aria-checked="true"/);
+   assert.match(form,/name="crm_enabled" value="false"/);assert.match(page,/Sponsor records continue to be populated either way/);
+   const fields=hidden(form);
+   const switched=await request(formPath(form),owner,{...fields,crm_enabled:'false'});assert.equal(switched.status,303,await switched.text());assert.equal(switched.headers.get('location'),pipeline);
+   page=await(await request(pipeline,owner)).text();assert.match(page,/CRM: Off/);assert.match(page,/aria-checked="false"/);assert.doesNotMatch(page,/<h2>Sales stages<\/h2>/);
+   const overviewOff=await(await request(overview+'&from=2026-11-01&to=2026-12-08',owner)).text();assert.match(overviewOff,/CRM: Off/);assert.ok(overviewOff.indexOf('data-crm-control')<overviewOff.indexOf('<section class="card" data-today-work>'));
+   assert.match(overviewOff,/Open sponsor and request records/);
+   form=toggleForm(overviewOff);assert.ok(form);assert.match(form,/name="crm_enabled" value="true"/);assert.equal(hidden(form).crm_return_page,'overview');
+   for(const name of ['manager-a','reader-a']){
+    const hiddenPage=await(await request('/org-sponsors'+base,cookies[name])).text();assert.match(hiddenPage,/CRM: Off/);assert.doesNotMatch(hiddenPage,/role="switch"/);assert.match(hiddenPage,/Only an organization administrator/);
+    assert.equal((await request(formPath(form),cookies[name],{...hidden(form),crm_enabled:'true'})).status,403);
+   }
+   assert.equal((await request('/org-workflow-settings'+scope,owner,{...fields,crm_enabled:'false'})).status,409,'stale toggle form cannot overwrite the newer preference');
+   assert.deepEqual(await snapshot(),before);
+   const restored=await request(formPath(form),owner,{...hidden(form),crm_enabled:'true'});assert.equal(restored.status,303,await restored.text());assert.equal(restored.headers.get('location'),overview+'&from=2026-11-01&to=2026-12-08');
+   page=await(await request(pipeline,owner)).text();assert.match(page,/CRM: On/);assert.match(page,/<h2>Sales stages<\/h2>/);
+   assert.deepEqual(await snapshot(),before,'changing CRM visibility never changes underlying CRM or financial records');
+   }finally{await q('UPDATE organization_workflow_settings SET crm_enabled=true WHERE organization_id=$1 AND crm_enabled=false',[f.org]);}
+  });
   await t.test('enterprise navigation retains original controls, scoped destinations and platform return',async()=>{
    const original=['/org-locations','/org-advertisers','/org-marketplace','/org-advertising-requests','/org-contracts','/org-renewals','/org-revenue-pipeline','/org-performance','/org-export','/org-help'];
    const problems=[];
@@ -293,36 +321,36 @@ test('native workflow keeps organization roles, plan ownership and linked report
    assert.match(builder,process.env.VIVID_ENTERPRISE_PORTAL==='sandbox-replacement-v1'?/aria-label="Campaign Builder workflow"/:/aria-label="Enterprise navigation"/);
    assert.deepEqual(await financial(),financialBefore,'Navigation does not change contracts, events, QR or responsibility');
   });
-  if(process.env.VIVID_ENTERPRISE_PORTAL==='sandbox-replacement-v1')await t.test('replacement navigation survives native location/report pages, refreshes and simultaneous organizations',async()=>{
-   const navOf=html=>{
+  if(process.env.VIVID_ENTERPRISE_PORTAL==='sandbox-replacement-v1')await t.test('subpage headers show one scoped return to Overview; full banner appears only there',async()=>{
+   const headerOf=html=>{
     assert.match(html,/data-enterprise-portal="sandbox-replacement-v1"/);
-    assert.equal((html.match(/data-enterprise-navigation="review-reference"/g)||[]).length,1,'exactly one reference top navigation');assert.doesNotMatch(html,/<aside/);
-    const nav=html.match(/<nav class="wf-enterprise-nav(?: [^"]*)?"[\s\S]*?<\/nav>/)?.[0];
-    assert.ok(nav,'native destination has shared navigation');return nav;
+    assert.equal((html.match(/data-enterprise-navigation="compact-return"/g)||[]).length,1,'exactly one compact header');assert.doesNotMatch(html,/<aside|data-enterprise-navigation="review-reference"|<nav class="wf-enterprise-nav/);
+    const header=html.match(/<header class="ep-top-navigation ep-compact-navigation"[\s\S]*?<\/header>/)?.[0];
+    assert.ok(header,'native destination has compact navigation');assert.match(header,/class="ep-overview-return"[^>]*>← Return to Overview/);return header;
    };
    const scoped=base+'&location_id='+f.loc+'&from=2026-11-09&to=2026-12-08';
    for(const name of ['owner-a','manager-a','reader-a','platform']){
-    for(const route of ['/org-locations','/org-location/'+f.loc,'/org-marketplace','/org-advertisers','/org-advertising-requests','/org-contracts','/org-renewals','/org-export','/org-sales-reps','/org-revenue-pipeline']){
+    for(const route of ['/org-locations','/org-location/'+f.loc,'/org-marketplace','/org-advertisers','/org-advertising-requests','/org-sponsors','/org-workflow-settings','/org-contracts','/org-renewals','/org-export','/org-sales-reps','/org-revenue-pipeline','/org-performance']){
      const r=await request(route+scoped,cookies[name]);assert.equal(r.status,200,name+' '+route);
-     const nav=navOf(await r.text());
-     assert.doesNotMatch(nav,/org-campaign-builder-requests/,'main navigation never opens legacy collaboration');
-     const links=[...nav.matchAll(/href="([^"]+)"/g)].map(m=>new URL(m[1].replaceAll('&amp;','&'),'https://example.invalid'));
-     for(const u of links){
-      assert.deepEqual(u.searchParams.getAll('organization_id'),[String(f.org)]);
-      assert.deepEqual(u.searchParams.getAll('location_id'),[String(f.loc)]);
-      assert.equal(u.searchParams.get('from'),'2026-11-09');assert.equal(u.searchParams.get('to'),'2026-12-08');
+     const header=headerOf(await r.text());
+     const links=[...header.matchAll(/href="([^"]+)"/g)].map(m=>new URL(m[1].replaceAll('&amp;','&'),'https://example.invalid'));
+     assert.equal(links.length,1,'only one return button in the banner');const u=links[0];
+     assert.equal(u.pathname,'/org-organization/'+f.org);
+     assert.deepEqual(u.searchParams.getAll('organization_id'),[String(f.org)]);
+     assert.deepEqual(u.searchParams.getAll('location_id'),[String(f.loc)]);
+     assert.equal(u.searchParams.get('from'),'2026-11-09');assert.equal(u.searchParams.get('to'),'2026-12-08');
+     if(route==='/org-sponsors'){
+      const follow=await request(u.pathname+u.search,cookies[name]);assert.equal(follow.status,200);
+      const overview=await follow.text();assert.match(overview,/data-enterprise-navigation="review-reference"/);assert.doesNotMatch(overview,/data-enterprise-navigation="compact-return"/);
+      const nav=overview.match(/<nav class="wf-enterprise-nav[^"]*"[\s\S]*?<\/nav>/)?.[0];assert.ok(nav);assert.match(nav,/org-campaign-builder/);assert.match(nav,/org-sponsors/);
+      assert.equal(nav.includes('org-operations'),['owner-a','platform'].includes(name));
      }
-     assert.equal(links.some(u=>u.pathname==='/org-operations'),['owner-a','platform'].includes(name));
-     assert.ok(links.some(u=>u.pathname==='/org-sponsors'));
-     const builder=links.find(u=>u.pathname==='/org-campaign-builder');assert.ok(builder);
-     const follow=await request(builder.pathname+builder.search,cookies[name]);assert.equal(follow.status,200);
-     const html=await follow.text();assert.match(html,/data-campaign-builder="review-reference"/);assert.match(html,/Choose from your inventory/);assert.doesNotMatch(html,/aria-label="Campaign steps"|Existing campaign briefs/);assert.match(html,/Choose inventory/);assert.doesNotMatch(html,/Sponsor campaign collaboration/);
     }
    }
    const parallel=await Promise.all([f.org,f.foreignOrg,f.org,f.foreignOrg].map(async org=>{
-    const r=await request('/org-locations?organization_id='+org,cookies.platform);assert.equal(r.status,200);return {org,nav:navOf(await r.text())};
+    const r=await request('/org-locations?organization_id='+org,cookies.platform);assert.equal(r.status,200);return {org,header:headerOf(await r.text())};
    }));
-   for(const {org,nav}of parallel)for(const m of nav.matchAll(/href="([^"]+)"/g))assert.equal(new URL(m[1].replaceAll('&amp;','&'),'https://example.invalid').searchParams.get('organization_id'),String(org));
+   for(const {org,header}of parallel)for(const m of header.matchAll(/href="([^"]+)"/g))assert.equal(new URL(m[1].replaceAll('&amp;','&'),'https://example.invalid').searchParams.get('organization_id'),String(org));
    const portal=await request('/my-setup',sponsor);assert.equal(portal.status,200);assert.doesNotMatch(await portal.text(),/data-enterprise-portal|ep-top-navigation/,'advertiser portal remains native');
    assert.deepEqual(await financial(),financialBefore,'cross-page navigation does not write customer or financial records');
   });
@@ -332,7 +360,7 @@ test('native workflow keeps organization roles, plan ownership and linked report
    const hrefs=html=>[...new Set([...html.matchAll(/href="([^"#]+)"/g)].map(m=>m[1].replaceAll('&amp;','&')))];
    for(const name of ['owner-a','manager-a','reader-a','platform','platform-admin']){
     const r=await request(root,cookies[name]);assert.equal(r.status,200);const html=await r.text();
-    assert.match(html,/data-campaign-builder="review-reference"/);
+    assert.match(html,/data-campaign-builder="review-reference"/);assert.match(html,/class="builder-overview-return"[^>]*>← Return to Overview/);
     assert.match(html,/Choose from your inventory/);assert.match(html,/school-program-card/);
     assert.doesNotMatch(html,/Existing campaign briefs|aria-label="Campaign steps"|SJN inventory example|Saint John Neumann|research-truly|localStorage/);
     for(const href of hrefs(html)){

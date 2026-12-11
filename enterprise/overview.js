@@ -1,6 +1,6 @@
 'use strict';
 const {access,fail}=require('../workflow/access');
-const {h,url,visible}=require('../workflow/view');
+const {h,url,visible,crmToggle}=require('../workflow/view');
 const {day}=require('../workflow/data');
 
 // Reuse the native report's date parsing while enforcing persisted permissions,
@@ -15,7 +15,7 @@ async function nativeScope(req,q,organizationId,getDateFilter){
     fromDate:dates.fromDate,toDate:dates.toDate,queryString:query.toString()};
 }
 
-function sections(s,data,query={},now=new Date()){
+function sections(s,data,query={},now=new Date(),token=''){
   const d=visible(data,s,query),today=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(now);
   const items=[],queue=(name,detail,label,target)=>items.push(`<li><div><strong>${h(name)}</strong><small>${h(detail)}</small></div><a href="${h(target)}">${h(label)} →</a></li>`);
   // Follow-ups use record IDs, so businesses with the same name stay separate.
@@ -36,9 +36,9 @@ function sections(s,data,query={},now=new Date()){
   const card=(label,value,target,detail)=>`<a class="sr-card" href="${h(target)}"><span>${h(label)}</span><strong>${h(value)}</strong><span class="sr-muted">${h(detail)} →</span></a>`;
   const more=(label,path,params={})=>`<a href="${h(url(s,path,params))}">${h(label)}</a>`;
   const work=`<section class="card" data-today-work><h2>Today’s work</h2>${items.length?`<ul class="sr-list">${items.join('')}</ul>`:'<p>No sponsor work needs your attention today.</p>'}</section>`;
-  const sponsors=`<section data-sponsor-work><h2>Sponsor work</h2><div class="sr-grid">${card('New sponsor requests',pending.length,url(s,'/org-advertising-requests',{status:'Pending'}),'Review the requested placement')}${card('Sponsors & Pipeline',d.opportunities.length,url(s,'/org-sponsors',query.view==='mine'?{view:'mine'}:{}),'Open CRM records and next actions')}</div><p class="ep-work-links">${s.canEdit?`<a class="btn" href="${h(url(s,'/org-campaign-builder'))}">Find sponsors →</a>`:''}${s.hasOrganizationWideAccess?more('Team assignments','/org-sales-reps')+more('Inventory','/org-marketplace')+more('Renewals','/org-renewals'):''}${more('Revenue Pipeline','/org-revenue-pipeline')}${more('Workflow preferences','/org-workflow-settings')}</p></section>`;
+  const sponsors=`<section data-sponsor-work><h2>Sponsor work</h2><div class="sr-grid">${card('New sponsor requests',pending.length,url(s,'/org-advertising-requests',{status:'Pending'}),'Review the requested placement')}${card(d.settings.crm_enabled?'Sponsors & Pipeline':'Sponsor records',d.settings.crm_enabled?d.opportunities.length:d.advertisers.length,url(s,'/org-sponsors',query.view==='mine'?{view:'mine'}:{}),d.settings.crm_enabled?'Open CRM records and next actions':'Open sponsor and request records')}</div><p class="ep-work-links">${s.canEdit?`<a class="btn" href="${h(url(s,'/org-campaign-builder'))}">Find sponsors →</a>`:''}${s.hasOrganizationWideAccess?more('Team assignments','/org-sales-reps')+more('Inventory','/org-marketplace')+more('Renewals','/org-renewals'):''}${more('Revenue Pipeline','/org-revenue-pipeline')}${more('Workflow preferences','/org-workflow-settings')}</p></section>`;
   const filters=`<details class="ep-work-filters"${s.selectedLocationId||query.view==='mine'?' open':''}><summary>Filter sponsor work</summary><form method="get"><input type="hidden" name="organization_id" value="${s.organizationId}">${['from','to'].filter(k=>/^\d{4}-\d{2}-\d{2}$/.test(query[k]||'')).map(k=>`<input type="hidden" name="${k}" value="${h(query[k])}">`).join('')}<label>Location<select name="location_id"><option value="">All permitted locations</option>${s.locations.map(l=>`<option value="${l.id}"${Number(l.id)===s.selectedLocationId?' selected':''}>${h(l.name)}</option>`).join('')}</select></label><label>Work view<select name="view"><option value="all">All permitted work</option><option value="mine"${query.view==='mine'?' selected':''}>My work</option></select></label><button class="btn">Apply</button></form></details>`;
-  return work+sponsors+require('./portal').setupStep(s,data,query)+filters;
+  return crmToggle(s,data,token,'overview',query)+work+sponsors+require('./portal').setupStep(s,data,query)+filters;
 }
 
 function decorate(html,state){

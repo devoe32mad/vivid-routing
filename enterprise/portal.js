@@ -49,6 +49,10 @@ function activePath(pathname) {
 }
 
 function navigation(scope, pathname = '', query = {}) {
+  // The Overview is the navigation hub; every other enterprise page gets one
+  // prominent return action, with the same authorized organization/report scope.
+  const overview='/org-organization/'+scope.organizationId;
+  if(pathname!==overview)return `<a class="ep-skip" href="#enterprise-content">Skip to content</a><header class="ep-top-navigation ep-compact-navigation" data-enterprise-navigation="compact-return"><div class="ep-navigation-inner"><div><p class="ep-organization">${h(scope.organizationName)}</p><p class="ep-portal-label">Organization Portal</p></div><a class="ep-overview-return" href="${h(href(scope,overview,query))}">← Return to Overview</a></div></header>`;
   const active = activePath(pathname);
   const link = (label, destination) => `<a class="wf-nav-button ep-nav-link" href="${h(href(scope,destination,query))}"${active === destination ? ' aria-current="page"' : ''}>${h(label)}</a>`;
   return `<a class="ep-skip" href="#enterprise-content">Skip to content</a><header class="ep-top-navigation" data-enterprise-navigation="review-reference"><div class="ep-navigation-inner"><p class="ep-organization">${h(scope.organizationName)}</p><p class="ep-portal-label">Organization Portal</p><nav class="wf-enterprise-nav ep-navigation" aria-label="Enterprise navigation">${items(scope).flatMap(([,links])=>links).map(([label,destination])=>link(label,destination)).join('')}</nav>${scope.isPlatformAdmin ? `<p class="ep-platform-return"><a href="${scope.platformRole === 'super_admin' ? '/org-organizations' : '/admin'}">← ${scope.platformRole === 'super_admin' ? 'Back to Enterprise Customers' : 'Back to Platform Admin'}</a></p>` : ''}</div></header>`;
@@ -58,8 +62,7 @@ function page(scope, title, body, legacyStyles = '') {
   const current = context.getStore();
   const pathname = current?.pathname || items(scope).flatMap(([,links])=>links).find(([label])=>label===title)?.[1] || '';
   const query = current?.query || {};
-  const back = title === 'Overview' ? '' : `<a class="ep-back" href="${h(href(scope,'/org-organization/'+scope.organizationId,query))}">← Return to Overview</a>`;
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${h(title)} · Vivid</title>${legacyStyles}<style>${css}</style></head><body class="ep-body" data-enterprise-portal="sandbox-replacement-v1">${navigation(scope,pathname,query)}<header class="ep-page-heading"><p class="ep-eyebrow">Vivid Organizations</p><h1>${h(title)}</h1></header><main class="ep-main wf-wrap" id="enterprise-content">${back}${body}</main></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${h(title)} · Vivid</title>${legacyStyles}<style>${css}</style></head><body class="ep-body" data-enterprise-portal="sandbox-replacement-v1">${navigation(scope,pathname,query)}<header class="ep-page-heading"><p class="ep-eyebrow">Vivid Organizations</p><h1>${h(title)}</h1></header><main class="ep-main wf-wrap" id="enterprise-content">${body}</main></body></html>`;
 }
 
 function nativeNavigation() {
@@ -113,7 +116,7 @@ function mount(app, {q}) {
     }
     const state = {scope, pathname: req.path, query: {from:req.query.from,to:req.query.to,view:req.query.view}};
     if(explicit && req.method==='GET'){
-      try { state.overview = require('./overview').sections(scope,await require('../workflow/data').load(q,scope),req.query); }
+      try { state.overview = require('./overview').sections(scope,await require('../workflow/data').load(q,scope),req.query,new Date(),require('../workflow/routes').token(req)); }
       catch { return res.status(503).send('Unable to load your organization overview. Please try again.'); }
     }
     const send = res.send;
