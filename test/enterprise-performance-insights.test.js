@@ -1,0 +1,66 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {PGlite}=require('@electric-sql/pglite');
+const {prepare}=require('../staging/prepare'),{bootstrap}=require('../staging/start');
+const {access}=require('../workflow/access'),insights=require('../enterprise/performance-insights');
+const now=new Date('2026-12-11T12:00:00Z'),range={from:'2026-12-01',to:'2026-12-10'};
+test('dates are inclusive and compare equal preceding periods; missing dates and invalid ranges are explicit',()=>{
+ assert.deepEqual(insights.period(range,now),{...range,days:10,previousFrom:'2026-11-21',previousTo:'2026-11-30',today:'2026-12-11'});
+ assert.equal(insights.period({},now).days,30);assert.throws(()=>insights.period({to:'not-a-date'},now),e=>e.status===400);
+ assert.throws(()=>insights.period({from:'2026-12-12',to:'2026-12-13'},now),e=>e.status===400);
+ assert.throws(()=>insights.period({from:'2025-01-01',to:'2026-12-10'},now),e=>e.status===400);
+ assert.equal(insights.categoryFor([{business_category:'Dental'},{business_category:' dental '}]).key,'dental');
+ assert.equal(insights.categoryFor([{business_category:'Dental'},{business_category:'Food'}]).label,'Unclassified');
+});
+test('recorded insights reconcile event totals, stable identities, test exclusion, dates, renewals and location permissions',async()=>{
+ const db=new PGlite(),q=(s,p)=>p?db.query(s,p):db.exec(s).then(a=>a.at(-1)),client={query:q,release(){}},pool={connect:async()=>client};
+ const old=process.env.STAGING_QA_PASSWORD;process.env.STAGING_QA_PASSWORD='insights-test-'.repeat(5);
+ try{
+  await bootstrap(pool,prepare(require('node:path').resolve(__dirname,'..')));const f=await require('../staging/workflow-fixtures').seed(pool);
+  const qr=async(loc,name)=>(await q("INSERT INTO qr_codes(space_id,name,live_date,is_active) VALUES($1,$2,'2026-11-21',true) RETURNING id",[loc,name])).rows[0].id;
+  const campaign=async(advertiser,name,test=false)=>(await q("INSERT INTO campaigns(name,advertiser_id,start_date,is_test,is_archived) VALUES($1,$2,'2026-11-21',$3,false) RETURNING id",[name,advertiser,test])).rows[0].id;
+  const assign=(qr,c,start)=>q("INSERT INTO qr_campaigns(qr_id,campaign_id,started_at,assigned_at,is_active) VALUES($1,$2,$3,$3,true)",[qr,c,start]);
+  const add=(qr,c,type,count,dt,val='0')=>q("INSERT INTO events(qr_id,campaign_id,type,created_at,value) SELECT $1,$2,$3,$4::timestamp,$5::numeric FROM generate_series(1,$6::int)",[qr,c,type,dt,val,count]);
+  const [dental,food,foreign]=f.sponsorIds;
+  const dentalQR=await qr(f.loc,'Dental fence'),foodQR=await qr(f.hiddenLoc,'Food gym'),unknownQR=await qr(f.loc,'Unlinked sign'),foreignQR=await qr(f.foreignLoc,'Foreign QR');
+  const dentalC=await campaign(dental,'Dental promotion'),foodC=await campaign(food,'Food promotion'),testC=await campaign(dental,'Explicit test campaign',true),foreignC=await campaign(foreign,'Foreign campaign');
+  await assign(dentalQR,dentalC,'2026-11-21');await assign(dentalQR,dentalC,'2026-11-25'); // overlapping assignment must not multiply daily exposure
+  await assign(foodQR,foodC,'2026-12-01');await assign(dentalQR,testC,'2026-12-01');await assign(foreignQR,foreignC,'2026-11-21');
+  await q("UPDATE organization_opportunities SET qr_id=$1,advertising_type='Fence banner',price=1000,pricing_unit='Per Year' WHERE id=$2",[dentalQR,f.inventory]);
+  const foodInv=(await q("INSERT INTO organization_opportunities(organization_id,space_id,qr_id,title,advertising_type,price,annual_price,pricing_unit,status) VALUES($1,$2,$3,'Gym banner','Gym banner',400,400,'Per Year','Sold') RETURNING id",[f.org,f.hiddenLoc,foodQR])).rows[0].id;
+  await q("UPDATE organization_advertising_requests SET business_category='Dental' WHERE id=$1",[f.request]);
+  await q("INSERT INTO organization_advertising_requests(organization_id,location_id,opportunity_id,business_name,contact_name,email,phone,destination_url,opportunity_name,price,created_advertiser_id,business_category) VALUES($1,$2,$3,'Sample food','Synthetic contact','test@example.invalid','Test only','https://example.invalid','Gym banner',400,$4,'Restaurants')",[f.org,f.hiddenLoc,foodInv,food]);
+  const dentalContract=(await q("INSERT INTO contracts(organization_id,advertiser_id,location_id,opportunity_id,qr_id,contract_name,status,start_date,end_date,renewal_date,total_contract_value) VALUES($1,$2,$3,$4,$5,'Dental renewal candidate','Active','2026-11-21','2026-12-31','2026-12-20',1000) RETURNING id",[f.org,dental,f.loc,f.inventory,dentalQR])).rows[0].id;
+  await q("INSERT INTO contracts(organization_id,advertiser_id,location_id,opportunity_id,qr_id,contract_name,status,start_date,end_date,renewed_at,total_contract_value) VALUES($1,$2,$3,$4,$5,'Previous dental contract','Renewed','2026-01-01','2026-11-20','2026-12-03',800)",[f.org,dental,f.loc,f.inventory,dentalQR]);
+  await q("INSERT INTO contracts(organization_id,advertiser_id,location_id,opportunity_id,qr_id,contract_name,status,start_date,end_date,total_contract_value) VALUES($1,$2,$3,$4,$5,'Food contract','Active','2026-12-01','2027-12-01',400)",[f.org,food,f.hiddenLoc,foodInv,foodQR]);
+  await add(dentalQR,dentalC,'scan',10,'2026-12-03');await add(dentalQR,dentalC,'destination_click',4,'2026-12-03');await add(dentalQR,dentalC,'conversion',2,'2026-12-03','50.25');
+  await add(dentalQR,dentalC,'scan',4,'2026-11-25');await add(dentalQR,dentalC,'conversion',1,'2026-11-25','10.00');
+  await add(foodQR,foodC,'scan',6,'2026-12-05');await add(foodQR,foodC,'offer',20,'2026-12-05');
+  await add(unknownQR,null,'scan',3,'2026-12-06');await add(dentalQR,testC,'scan',50,'2026-12-03');
+  await add(foreignQR,foreignC,'scan',60,'2026-12-03');await add(dentalQR,dentalC,'scan',99,'2026-12-11');
+  const scope=async(name='owner-a',extra={})=>access({session:{orgUser:{id:f.users[name],organization_id:f.org}},query:{organization_id:f.org,...extra}},q);
+  const before=async()=>({events:(await q('SELECT count(*)::int n FROM events')).rows[0].n,campaigns:(await q('SELECT count(*)::int n FROM campaigns')).rows[0].n,contracts:(await q('SELECT id,status,total_contract_value FROM contracts ORDER BY id')).rows});
+  const snapshot=await before(),owner=await scope(),d=await insights.load(q,owner,range,now),r=d.result;
+  assert.equal(r.current.scans,19);assert.equal(r.current.assignedScans,16);assert.equal(r.current.clicks,24);assert.equal(r.current.conversions,2);assert.equal(r.current.value,10050n);
+  assert.equal(r.current.days,20,'duplicate assignments must not multiply days or events');
+  assert.equal(r.previous.scans,4);assert.equal(r.previous.days,10);assert.equal(r.previous.value,1000n);
+  assert.equal(r.current.renewals.size,1);
+  assert.equal(r.categories.find(a=>a.key==='dental').scans,10);assert.equal(r.categories.find(a=>a.key==='restaurants').scans,6);
+  assert.equal(r.categories.find(a=>a.label==='Unclassified').scans,3);
+  assert.equal(r.advertisers.filter(a=>a.label==='Synthetic Duplicate Sponsor').length,2,'identical business names remain separate advertiser IDs');
+  assert.equal(r.attention.length,1);assert.equal(r.attention[0].key,food);
+  assert.equal(r.upcoming[0].id,dentalContract);assert.equal(r.upcoming[0].evidence.scans,10);assert.equal(r.upcoming[0].peerMedian,null);
+  assert.equal(r.reps.find(a=>a.key===f.rep).scans,10);
+  const html=insights.render(owner,d);assert.match(html,/Which types of businesses respond/);assert.match(html,/Advertisers needing attention/);assert.match(html,/Renewals &amp; pricing opportunities|Renewals & pricing opportunities/);assert.match(html,/Unlinked advertiser activity: 3 scans/);assert.match(html,/\$100\.50/);assert.match(html,/Small sample — directional only/);assert.match(html,/UTC event dates · 10 days selected/);assert.doesNotMatch(html,/Foreign campaign|Explicit test campaign|\$\{p.days\}/);
+  assert.equal((await insights.load(q,owner,{...range,include_test:'1'},now)).result.current.scans,69);
+  assert.equal((await insights.load(q,owner,{...range,category:'dental'},now)).result.current.scans,10);
+  assert.equal((await insights.load(q,owner,{...range,category:'__unclassified__'},now)).result.current.scans,3);
+  assert.equal((await insights.load(q,owner,{...range,placement_type:'gym banner'},now)).result.current.scans,6);
+  assert.equal((await insights.load(q,owner,{...range,campaign_id:String(dentalC)},now)).result.current.scans,10);
+  assert.equal((await insights.load(q,owner,{...range,placement_id:String(dentalQR)},now)).result.current.scans,10);
+  const manager=await scope('manager-a'),m=await insights.load(q,manager,range,now);assert.equal(m.result.current.scans,13);assert.equal(m.result.current.clicks,4);assert.doesNotMatch(insights.render(manager,m),/Food promotion|Food gym|Foreign campaign|Restaurants/);
+  const hiddenFilter=await insights.load(q,manager,{...range,campaign_id:String(foodC)},now);assert.equal(hiddenFilter.result.current.scans,0);assert.equal(hiddenFilter.unmatched,true);
+  const selected=await scope('owner-a',{location_id:f.hiddenLoc});assert.equal((await insights.load(q,selected,range,now)).result.current.scans,6);
+  assert.deepEqual(await before(),snapshot,'insights are read-only');
+ }finally{await db.close();if(old===undefined)delete process.env.STAGING_QA_PASSWORD;else process.env.STAGING_QA_PASSWORD=old;}
+});

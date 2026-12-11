@@ -347,6 +347,8 @@ test('native workflow keeps organization roles, plan ownership and linked report
      }
     }
    }
+   const insights=await request('/org-performance'+scoped,cookies['owner-a']);assert.equal(insights.status,200);assert.match(await insights.text(),/Which types of businesses respond/);
+   const legacy=await request('/org-performance'+scoped+'&native=1',cookies['owner-a']);assert.equal(legacy.status,200);const original=await legacy.text();assert.match(original,/Advertiser Outcome Funnel/);assert.match(original,/name="native" value="1"/);assert.doesNotMatch(original,/Which types of businesses respond/);
    const parallel=await Promise.all([f.org,f.foreignOrg,f.org,f.foreignOrg].map(async org=>{
     const r=await request('/org-locations?organization_id='+org,cookies.platform);assert.equal(r.status,200);return {org,header:headerOf(await r.text())};
    }));

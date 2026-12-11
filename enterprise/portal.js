@@ -91,6 +91,11 @@ function decorate(html, state) {
   // placeholder and page chrome are replaced; no data/action HTML is rebuilt.
   html = html.split(marker).join('');
   if(state.overview) html = require('./overview').decorate(html,state);
+  // The original Insights evidence report remains filterable rather than
+  // jumping back to the executive workspace when its form is submitted.
+  if(state.pathname==='/org-performance'&&state.query.native==='1'){
+    html=html.replace(/(<form\b[^>]*action="\/org-performance"[^>]*>)/i,(_m,form)=>form+'<input type="hidden" name="native" value="1">'+(state.scope.selectedLocationId?'<input type="hidden" name="location_id" value="'+state.scope.selectedLocationId+'">':''));
+  }
   html = html.replace(/<body\b([^>]*)>/i, (_match, attributes) => {
     const withoutClass = attributes.replace(/\sclass=(?:"[^"]*"|'[^']*')/i, '');
     const oldClass = attributes.match(/\sclass=(?:"([^"]*)"|'([^']*)')/i);
@@ -114,7 +119,7 @@ function mount(app, {q}) {
       if(explicit||locationId)return res.status(error.status||503).send(h(error.status?error.message:'Unable to check organization access.'));
       return next(); // Other native routes retain their existing authorization.
     }
-    const state = {scope, pathname: req.path, query: {from:req.query.from,to:req.query.to,view:req.query.view}};
+    const state = {scope, pathname: req.path, query: {from:req.query.from,to:req.query.to,view:req.query.view,native:req.query.native}};
     if(explicit && req.method==='GET'){
       try { state.overview = require('./overview').sections(scope,await require('../workflow/data').load(q,scope),req.query,new Date(),require('../workflow/routes').token(req)); }
       catch { return res.status(503).send('Unable to load your organization overview. Please try again.'); }

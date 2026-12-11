@@ -8,6 +8,7 @@ function checkToken(req){const actual=String(req.body?.csrf||''),expected=req.se
 async function transaction(pool,fn){const client=await pool.connect();try{await client.query('BEGIN');const value=await fn((sql,params)=>client.query(sql,params));await client.query('COMMIT');return value;}catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}}
 function mount(app,{q,pool,providers={}}){
  require('./native-onboarding').guard(app,{q});
+ require('../enterprise/performance-insights').mount(app,{q});
  const handle=fn=>async(req,res,next)=>{try{res.set('Cache-Control','private, no-store');await fn(req,res,next);}catch(e){if(!e.status)console.error('Workflow request failed:',e.code||e.message);res.status(e.status||500).send(view.h(e.status?e.message:'Unable to load this workspace. Please try again.'));}};
  const show=(title,render,explicit)=>handle(async(req,res)=>{const s=await access(req,q,explicit?req.params.id:undefined),d=await data.load(q,s);if(req.query.stage&&!data.stages.includes(req.query.stage))throw fail('Unknown stage.',400);if(req.query.view&&!['all','mine'].includes(req.query.view))throw fail('Unknown work view.',400);res.send(view.page(s,title,render(s,d,req.query,token(req))));});
  app.get('/org-organization/:id',handle(async(req,res,next)=>{
