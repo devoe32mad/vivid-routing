@@ -62,5 +62,35 @@ test('recorded insights reconcile event totals, stable identities, test exclusio
   const hiddenFilter=await insights.load(q,manager,{...range,campaign_id:String(foodC)},now);assert.equal(hiddenFilter.result.current.scans,0);assert.equal(hiddenFilter.unmatched,true);
   const selected=await scope('owner-a',{location_id:f.hiddenLoc});assert.equal((await insights.load(q,selected,range,now)).result.current.scans,6);
   assert.deepEqual(await before(),snapshot,'insights are read-only');
+  // Enterprise view: explicitly different winners for advertising revenue and scans.
+  await q("UPDATE contracts SET activated_at='2026-12-02' WHERE id=$1",[dentalContract]);
+  await q("UPDATE contracts SET activated_at='2026-11-25' WHERE contract_name='Food contract'");
+  const oldInv=(await q("INSERT INTO organization_opportunities(organization_id,space_id,title,advertising_type,price,annual_price,pricing_unit,suggested_term_length,suggested_term_unit,status,created_at,available_from,is_active) VALUES($1,$2,'Old available fence','Fence banner',750,750,'Per Year',1,'Years','Available','2026-01-01','2026-01-10',true) RETURNING id",[f.org,f.loc])).rows[0].id;
+  const youngQR=await qr(f.loc,'Recently listed sign'),youngInv=(await q("INSERT INTO organization_opportunities(organization_id,space_id,qr_id,title,advertising_type,price,annual_price,pricing_unit,suggested_term_length,suggested_term_unit,status,created_at,is_active) VALUES($1,$2,$3,'Recently listed sign','Fence banner',500,500,'Per Year',1,'Years','Available','2026-11-15',true) RETURNING id",[f.org,f.loc,youngQR])).rows[0].id;
+  await add(youngQR,null,'scan',15,'2026-12-08');
+  await q("INSERT INTO organization_opportunities(organization_id,space_id,title,price,status,created_at,is_active) VALUES($1,$2,'Foreign oldest available',100,'Available','2025-01-01',true)",[f.foreignOrg,f.foreignLoc]);
+  await q("INSERT INTO organization_responsibility(organization_id,dataset,root_kind,root_id,rep_id,next_action,due_date,updated_by) VALUES($1,'live','opportunity',$2,$3,'Contact local sponsors','2026-12-01','Synthetic test')",[f.org,oldInv,f.rep]);
+  await q("INSERT INTO organization_responsibility_audit(organization_id,dataset,root_kind,root_id,version,rep_id,next_action,due_date,follow_up_status,notes,changed_by,changed_at) VALUES($1,'live','opportunity',$2,1,$3,'Contact local sponsors','2026-12-01','In progress','','Synthetic test','2026-12-05')",[f.org,oldInv,f.rep]);
+  for(const type of ['Sales stage changed','Simulated sponsor outreach'])await q("INSERT INTO contract_activity(organization_id,advertiser_id,sales_opportunity_id,user_id,activity_type,comment,created_at) VALUES($1,$2,$3,$4,$5,'Synthetic test','2026-12-05')",[f.org,dental,f.ops[0],f.users['manager-a'],type]);
+  await q("UPDATE advertiser_relationship_tasks SET status='Complete',completed_at='2026-12-06' WHERE id=$1",[f.task]);
+  await q("INSERT INTO advertiser_relationship_tasks(organization_id,advertiser_id,sales_opportunity_id,task_description,assigned_user_id,due_date,status) VALUES($1,$2,$3,'Sponsor follow-up',$4,'2026-12-01','Open')",[f.org,dental,f.ops[0],f.users['manager-a']]);
+  const salesBefore=await before(),salesPage=await insights.load(q,owner,range,now),si=salesPage.sales.result;
+  assert.equal(si.contractValue,140000n);assert.equal(si.activatedValue,100000n);assert.equal(si.priorActivatedValue,40000n);
+  assert.equal(si.scans,34);assert.equal(si.topRevenue[0].id,f.inventory);assert.equal(si.topRevenue[0].contractValue,100000n);
+  assert.equal(si.topScans[0].id,youngInv);assert.equal(si.topScans[0].scans,15);
+  assert.equal(si.unsold[0].id,oldInv);assert.ok(si.unsold[0].age>si.unsold.find(x=>x.id===youngInv).age);
+  assert.equal(si.potential,125000n);assert.equal(si.knownPotential,2);
+  assert.ok(!si.unsold.some(o=>o.id===f.inventory),'available status conflicting with an active contract is excluded from unsold inventory');
+  assert.ok(si.conflicts.some(o=>o.id===f.inventory));
+  const rep=si.repRows.find(x=>x.id===f.rep);assert.equal(rep.contractValue,100000n);assert.ok(rep.overdue>=1);assert.equal(rep.updates,1);assert.equal(rep.simulated,1);assert.equal(rep.crmActions,1);assert.equal(rep.completed,1);assert.equal(rep.crmOverdue,1);assert.equal(rep.activityTypes.get('Sales stage changed'),1);assert.equal(rep.activityTypes.get('Simulated sponsor outreach'),1);assert.equal(rep.lastRecorded,'2026-12-06');
+  const placementHTML=require('../enterprise/placement-insights').render(owner,salesPage);
+  assert.match(placementHTML,/Best placements/);assert.match(placementHTML,/Longest outstanding placements/);assert.match(placementHTML,/Sales rep activity & results/);assert.match(placementHTML,/\$1,400\.00/);assert.match(placementHTML,/Old available fence/);assert.doesNotMatch(placementHTML,/Which types of businesses respond|Foreign oldest available/);
+  const restricted=await insights.load(q,manager,range,now),restrictedSales=restricted.sales.result;
+  assert.equal(restrictedSales.contractValue,100000n);assert.equal(restrictedSales.scans,28);assert.doesNotMatch(require('../enterprise/placement-insights').render(manager,restricted),/Food contract|Food gym|Foreign oldest available/);
+  const repFiltered=(await insights.load(q,owner,{...range,rep_id:String(f.rep)},now)).sales.result;assert.equal(repFiltered.contractValue,100000n);assert.equal(repFiltered.unsold[0].id,oldInv);
+  await q('INSERT INTO organization_workflow_settings(organization_id,crm_enabled) VALUES($1,false)',[f.org]);
+  const crmOff=await insights.load(q,owner,range,now);assert.equal(crmOff.sales.result.crm,false);assert.equal(crmOff.sales.result.repRows.find(x=>x.id===f.rep).updates,1);assert.match(require('../enterprise/placement-insights').render(owner,crmOff),/CRM is off/);
+  assert.deepEqual(await before(),salesBefore,'sales insights do not modify underlying records');
+
  }finally{await db.close();if(old===undefined)delete process.env.STAGING_QA_PASSWORD;else process.env.STAGING_QA_PASSWORD=old;}
 });
