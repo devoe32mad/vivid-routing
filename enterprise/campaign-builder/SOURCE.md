@@ -17,8 +17,11 @@ optimistic versions, zero prices and explicit CRM links. Browser code only
 filters cards, changes plan tabs and previews the current email text.
 
 Boundaries: this adapter does not import SJN fixtures, shared browser state,
-simulated contracts/payments, or the preview advertiser portal. Each native plan
-currently covers one placement. Live company search/AI assistance require their
+simulated contracts/payments, or the preview advertiser portal. The native plan retains one primary placement and permits up to two additional
+individual options in Prepare outreach. The earlier `packages.js` and
+`email-copy.js` template inspired the native placement links, full Marketplace
+link and entitlement-aware benefits. The CRM forecast remains the primary
+quote, not the sum of alternatives. Live company search/AI assistance require their
 existing configured providers; this change does not enable sending or autopilot.
 Onboarding links use the existing native request and advertiser setup routes.
 

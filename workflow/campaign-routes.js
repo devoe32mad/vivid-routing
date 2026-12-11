@@ -29,6 +29,9 @@ function mount(app,{q,pool,token,checkToken,transaction,providers={}}){
   const editable=['owner_user_id','estimated_total','quoted_price','pricing_unit','term_length','term_unit','recipient_email','email_subject','email_body','due_date','outreach_mode','follow_up_mode','follow_up_days'];const draft={...(p||store.defaults(s,d,i,a))};for(const k of editable)if(req.body[k]!==undefined)draft[k]=String(req.body[k]);
   // Invalid date text must not throw while redisplaying the validation error.
   if(!require('../responsibility-store').validDate(draft.due_date))draft.due_date='';
+  if(!p?.initial_simulated_at&&['additional_placement_2','additional_placement_3'].some(k=>Object.hasOwn(req.body,k))){
+   draft.placement_options=[2,3].map(position=>{const raw=String(req.body['additional_placement_'+position]||''),x=d.inventory.find(i=>store.optionKey(i)===raw);return x?{position,inventory_id:x.id,location_id:x.space_id}:raw.endsWith(':unavailable')?p?.placement_options?.find(x=>x.position===position):null;}).filter(Boolean);
+  }
   res.status(400).send(view.editor(s,d,i,a,draft,token(req),await store.canPrice(q,s,i.space_id),{error:e.message,outreachAvailable:outreach.canSimulate(providers.outreach)}));
  }
  }));

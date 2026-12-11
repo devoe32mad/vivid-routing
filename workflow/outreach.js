@@ -40,6 +40,16 @@ async function eligibility(q,p){
  if(!i||!campaign.available(i))return "Placement is no longer available";
  const currentSnapshot=campaign.snapshot(i);
  if(JSON.stringify(currentSnapshot)!==JSON.stringify(Object.fromEntries(Object.keys(currentSnapshot).map(k=>[k,p.inventory_snapshot?.[k]]))))return "Placement facts changed; review before continuing";
+ const options=(await q('SELECT * FROM organization_campaign_placement_options WHERE organization_id=$1 AND plan_id=$2 ORDER BY position',[p.organization_id,p.id])).rows;
+ for(const x of options){
+  const item=(await q('SELECT o.*,s.name AS location_name FROM organization_opportunities o JOIN spaces s ON s.id=o.space_id AND s.organization_id=o.organization_id AND NOT COALESCE(s.is_archived,false) WHERE o.id=$1 AND o.organization_id=$2 AND o.space_id=$3',[x.inventory_id,p.organization_id,x.location_id])).rows[0];
+  if(!item||!campaign.available(item))return 'An additional placement is no longer available';
+  const snap=campaign.snapshot(item);
+  if(JSON.stringify(snap)!==JSON.stringify(Object.fromEntries(Object.keys(snap).map(k=>[k,x.inventory_snapshot?.[k]]))))return 'Additional placement facts changed; review before continuing';
+  const owner=(await q(`SELECT 1 FROM organization_users ou JOIN users u ON u.id=ou.user_id WHERE ou.organization_id=$1 AND ou.user_id=$2 AND ou.is_active AND COALESCE(u.account_status,'active')='active' AND (ou.role IN ('owner','organization_admin','district_admin') OR EXISTS(SELECT 1 FROM location_users l WHERE l.organization_id=ou.organization_id AND l.user_id=u.id AND l.space_id=$3 AND l.is_active))`,[p.organization_id,p.owner_user_id,x.location_id])).rows[0];
+  if(!owner)return 'Campaign owner no longer has access to every selected placement';
+  if((await q("SELECT id FROM organization_advertising_requests WHERE organization_id=$1 AND created_advertiser_id=$2 AND opportunity_id=$3 AND LOWER(status) IN ('pending','approved','closed') LIMIT 1",[p.organization_id,p.advertiser_id,x.inventory_id])).rows.length)return 'Sponsor is already in the request or onboarding process';
+ }
  const op=(await q("SELECT sales_stage FROM advertiser_sales_opportunities WHERE id=$1 AND organization_id=$2 AND advertiser_id=$3",[p.sales_opportunity_id,p.organization_id,p.advertiser_id])).rows[0];
  if(!op||["Interested","Proposal","Won","Lost","Closed Lost","Active","Approved"].includes(op.sales_stage))return "Sponsor has progressed beyond outreach";
  const owner=(await q(`SELECT 1 FROM organization_users ou JOIN users u ON u.id=ou.user_id
@@ -53,15 +63,16 @@ async function eligibility(q,p){
  return null;
 }
 async function schedule(q,p){
+ const previous=await get(q,p.organization_id,p.id);
  await q(`UPDATE organization_campaign_outreach
  SET follow_up_due_at=CASE WHEN follow_up_mode='automatic' AND initial_simulated_at IS NOT NULL AND follow_up_simulated_at IS NULL AND stopped_at IS NULL AND $3='Reviewed'
  THEN initial_simulated_at + follow_up_days * INTERVAL '1 day' ELSE NULL END,updated_at=now()
  WHERE organization_id=$1 AND plan_id=$2`,[p.organization_id,p.id,p.status]);
- // Populate the native CRM task's date only for an untouched, open task with no manually assigned date.
+ // Update only the standard open task when blank or still carrying the plan's previous date; preserve independent CRM edits.
  if(p.task_id)await q(`UPDATE advertiser_relationship_tasks t SET due_date=m.follow_up_due_at::date,updated_at=clock_timestamp()
  FROM organization_campaign_outreach m WHERE m.organization_id=$1 AND m.plan_id=$2 AND m.follow_up_due_at IS NOT NULL
  AND t.id=$3 AND t.organization_id=$1 AND t.sales_opportunity_id=$4 AND t.status='Open'
- AND t.task_description='Review outreach delivery and sponsor response' AND t.due_date IS NULL`,[p.organization_id,p.id,p.task_id,p.sales_opportunity_id]);
+ AND t.task_description='Review outreach delivery and sponsor response' AND (t.due_date IS NULL OR t.due_date=$5::date OR t.due_date=$6::date)`,[p.organization_id,p.id,p.task_id,p.sales_opportunity_id,previous?.follow_up_due_at||null,p.due_date||null]);
 }
 function followUpCopy(p){
  return {subject:"Follow-up: "+p.email_subject.slice(0,185),body:"Hello,\n\nFollowing up on the sponsorship opportunity we shared: "+String(p.inventory_snapshot?.title||"the selected placement")+". Please let us know if you would like to discuss the opportunity or if it is not a fit.\n\nThank you."};
@@ -80,6 +91,12 @@ async function deliver(q,p,a,provider,kind,actor){
  const reason=await eligibility(q,p);
  if(reason){if(kind==="follow_up"){await stop(q,p,a,actor,reason);return;}throw fail(reason+". Review the campaign first.",409);}
  const copy=kind==="initial"?{subject:p.email_subject,body:p.email_body}:followUpCopy(p);
+ if(kind==='follow_up'){
+  // Repeat the reviewed placement links without adding any new offers.
+  const initial=(await q("SELECT body FROM organization_campaign_outreach_receipts WHERE organization_id=$1 AND plan_id=$2 AND kind='initial'",[p.organization_id,p.id])).rows[0];
+  const links=String(initial?.body||'').split(/\r?\n/).filter(line=>/^https?:\/\/[^\s]+\/advertise\//.test(line));
+  if(links.length)copy.body+='\n\nReview the sponsorship options we shared:\n'+links.join('\n');
+ }
  const r=(await q(`INSERT INTO organization_campaign_outreach_receipts(organization_id,plan_id,kind,mode,plan_version,recipient_email,subject,body,actor_id)
  VALUES($1,$2,$3,'simulation',$4,$5,$6,$7,$8) ON CONFLICT(plan_id,kind) DO NOTHING RETURNING simulated_at`,
  [p.organization_id,p.id,kind,p.version,p.recipient_email,copy.subject,copy.body,actor??null])).rows[0];

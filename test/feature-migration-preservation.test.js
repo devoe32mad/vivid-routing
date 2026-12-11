@@ -1,8 +1,8 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
 const {capture,compare,TABLES}=require('../migration/preservation');
-const modules=['../workflow/schema','../workflow/campaign-schema','../workflow/discovery-schema','../workflow/outreach-schema'].map(require);
-const ADDED=['organization_workflow_settings','organization_workflow_settings_audit','organization_campaign_plans','organization_campaign_plan_activity','organization_sponsor_searches','organization_sponsor_candidates','organization_outreach_proposals','organization_campaign_outreach','organization_campaign_outreach_receipts'];
+const modules=['../workflow/schema','../workflow/campaign-schema','../workflow/discovery-schema','../workflow/outreach-schema','../workflow/package-schema'].map(require);
+const ADDED=['organization_workflow_settings','organization_workflow_settings_audit','organization_campaign_plans','organization_campaign_plan_activity','organization_sponsor_searches','organization_sponsor_candidates','organization_outreach_proposals','organization_campaign_outreach','organization_campaign_outreach_receipts','organization_campaign_placement_options'];
 
 const {fixture}=require('./helpers/native-preservation');
 
@@ -18,7 +18,7 @@ test('feature migration starts empty and preserves all protected native records 
       await query('BEGIN');for(const m of modules)await m.apply(client);await query('COMMIT');
       assert.equal(compare(before,await capture(pool)).matches,true);
       for(const table of ADDED)assert.equal((await query(`SELECT count(*)::int n FROM ${table}`)).rows[0].n,0,table+' must not seed records');
-      assert.equal((await query("SELECT count(*)::int n FROM vivid_staging_schema_migrations WHERE id<>'001-native-schema-gaps'")).rows[0].n,4);
+      assert.equal((await query("SELECT count(*)::int n FROM vivid_staging_schema_migrations WHERE id<>'001-native-schema-gaps'")).rows[0].n,5);
       assert.equal((await query("SELECT count(*)::int n FROM pg_tables WHERE schemaname='public' AND (tablename LIKE 'vivid_connected_test_%' OR tablename='vivid_synthetic_staging' OR tablename='pilot_workspace')")).rows[0].n,0);
     }
   }finally{await db.close();}
