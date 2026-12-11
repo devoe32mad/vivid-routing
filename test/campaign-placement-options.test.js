@@ -14,7 +14,7 @@ test('three native placement alternatives, correct direct links, automatic date 
   await q("UPDATE organizations SET slug='synthetic-school-test' WHERE id=$1",[f.org]);
   const a=(await q("INSERT INTO advertisers(organization_id,name,contact_email,account_owner_user_id) VALUES($1,'Synthetic options sponsor','test@example.invalid',$2) RETURNING id",[f.org,f.users['owner-a']])).rows[0].id;
   const add=async(org,loc,title,price)=>(await q("INSERT INTO organization_opportunities(organization_id,space_id,title,price,pricing_unit,status,is_active,suggested_term_length,suggested_term_unit) VALUES($1,$2,$3,$4,'Per Year','Available',true,1,'Years') RETURNING id",[org,loc,title,price])).rows[0].id;
-  const gym=await add(f.org,f.loc,'Basketball Gym',1000),mag=await add(f.org,f.hiddenLoc,'Magazine',400),field=await add(f.org,f.loc,'Football Fence',1500),foreign=await add(f.foreignOrg,f.foreignLoc,'Foreign Placement',100);
+  const gym=await add(f.org,f.loc,'Basketball Gym',1000),duplicateGym=await add(f.org,f.loc,'Basketball Gym',1000),mag=await add(f.org,f.hiddenLoc,'Magazine',400),field=await add(f.org,f.loc,'Football Fence',1500),foreign=await add(f.foreignOrg,f.foreignLoc,'Foreign Placement',100);
   const key=async id=>campaign.optionKey((await q('SELECT o.*,s.name AS location_name FROM organization_opportunities o JOIN spaces s ON s.id=o.space_id WHERE o.id=$1',[id])).rows[0]);
   const provider=require('../staging/discovery-provider').create(q),app=express();app.use(express.urlencoded({extended:false}));app.use(session({secret:'test-only',resave:false,saveUninitialized:false}));
   app.get('/fixture/:name',(req,res)=>{req.session.orgUser={id:f.users[req.params.name],organization_id:req.params.name==='owner-b'?f.foreignOrg:f.org};res.send('ok');});mount(app,{q,pool,providers:provider});
@@ -25,13 +25,20 @@ test('three native placement alternatives, correct direct links, automatic date 
   const base='?organization_id='+f.org,create='/org-campaign-plans'+base;
   let html=await(await get('/org-campaign-builder/new'+base+'&inventory_id='+gym+'&advertiser_id='+a)).text();
   assert.match(html,/Choose up to 3 sponsorship opportunities/);assert.match(html,/Magazine/);assert.doesNotMatch(html,/Foreign Placement/);
-  const magKey=await key(mag),fieldKey=await key(field),foreignKey=await key(foreign);
+  const magKey=await key(mag),fieldKey=await key(field),foreignKey=await key(foreign),duplicateKey=await key(duplicateGym);
+  const selectedOptions=html=>[...html.matchAll(/<select name="additional_placement_[23]"[^>]*>([\s\S]*?)<\/select>/g)].map(m=>m[1].match(/<option value="([^"]*)" selected>/)?.[1]||'');
+  assert.deepEqual(selectedOptions(html),[fieldKey,magKey],'all three distinct choices are selected before any user input');
+  assert.doesNotMatch(html,new RegExp(duplicateKey));
+  assert.match(html,/3 available opportunities automatically selected/);
+  const initialEmail=html.match(/<textarea name="email_body"[^>]*>([\s\S]*?)<\/textarea>/)[1];
+  for(const [loc,id] of [[f.loc,gym],[f.hiddenLoc,mag],[f.loc,field]])assert.ok(initialEmail.includes('https://private.example.invalid/advertise/synthetic-school-test/location/'+loc+'/opportunity/'+id),'linked in initial email without extra selections');
+
   // Execute the actual rendered editor script against its named inputs.
   const script=[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]).find(x=>x.includes('function refreshEmail'));
   assert.ok(script);
   const control=(value,options=[])=>({value,options,handlers:{},addEventListener(event,fn){this.handlers[event]=fn;}});
   const elements={quoted_price:control('1000.00'),pricing_unit:control('Per Year'),term_length:control('1'),term_unit:control('Years'),estimated_total:control('1000.00'),email_body:control('Personal opening.\n\nThank you, Mike.'),additional_placement_2:control('',[{value:''},{value:magKey},{value:fieldKey}]),additional_placement_3:control('',[{value:''},{value:magKey},{value:fieldKey}]),follow_up_mode:control('manual'),follow_up_days:control('5'),due_date:control('')};
-  const manual={hidden:false},automatic={hidden:true},date={value:''},form={elements,querySelector:s=>({'[data-manual-due]':manual,'[data-auto-due]':automatic,'[data-auto-date]':date}[s])};
+  const manual={hidden:false},automatic={hidden:true},date={value:''},reset=control(''),form={elements,querySelector:s=>({'[data-manual-due]':manual,'[data-auto-due]':automatic,'[data-auto-date]':date,'[data-suggest-options]':reset}[s])};
   vm.runInNewContext(script,{document:{querySelector:()=>form}});
   elements.follow_up_mode.value='automatic';elements.follow_up_mode.handlers.change();
   assert.equal(manual.hidden,true);assert.equal(automatic.hidden,false);assert.equal(elements.due_date.disabled,true);
@@ -41,10 +48,24 @@ test('three native placement alternatives, correct direct links, automatic date 
   const market='https://private.example.invalid/advertise/synthetic-school-test';
   for(const [loc,id] of [[f.loc,gym],[f.hiddenLoc,mag],[f.loc,field]])assert.ok(elements.email_body.value.includes(market+'/location/'+loc+'/opportunity/'+id));
   assert.match(elements.email_body.value,/Personal opening/);assert.match(elements.email_body.value,/Thank you, Mike/);
+  elements.additional_placement_2.value='';elements.additional_placement_2.handlers.change();assert.ok(!elements.email_body.value.includes(market+'/location/'+f.hiddenLoc+'/opportunity/'+mag));
+  reset.handlers.click();assert.equal(elements.additional_placement_2.value,fieldKey);assert.equal(elements.additional_placement_3.value,magKey);
+
   const body={...hidden(html),owner_user_id:f.users['owner-a'],quoted_price:'1000.00',estimated_total:'1000.00',pricing_unit:'Per Year',term_length:1,term_unit:'Years',recipient_email:'test@example.invalid',email_subject:'Three placement options',email_body:elements.email_body.value,due_date:'',action:'review',confirm_review:'yes',outreach_mode:'automatic',follow_up_mode:'automatic',follow_up_days:'5',additional_placement_2:magKey,additional_placement_3:fieldKey};
   assert.equal((await post(create,{...body,additional_placement_3:magKey})).status,400);
   assert.equal((await post(create,{...body,additional_placement_3:foreignKey})).status,409);
   assert.equal((await post(create,{...body,additional_placement_3:field+':'+ '0'.repeat(64)})).status,409);
+  // A legacy draft has no explicit options choice. Populate it on open, without silently changing saved email/CRM.
+  const legacyAdvertiser=(await q("INSERT INTO advertisers(organization_id,name,contact_email,account_owner_user_id) VALUES($1,'Legacy draft sponsor','legacy@example.invalid',$2) RETURNING id",[f.org,f.users['owner-a']])).rows[0].id;
+  const legacyHtml=await(await get('/org-campaign-builder/new'+base+'&inventory_id='+gym+'&advertiser_id='+legacyAdvertiser)).text();
+  const {additional_placement_2,additional_placement_3,...legacyBody}={...body,...hidden(legacyHtml),action:'draft',outreach_mode:'review',email_body:'Legacy personalized opening. Thank you.'};
+  let legacy=await post(create,legacyBody);assert.equal(legacy.status,303,await legacy.text());const legacyPath=legacy.headers.get('location');
+  let legacyPage=await(await get(legacyPath)).text();
+  assert.deepEqual(selectedOptions(legacyPage),[fieldKey,magKey]);assert.match(legacyPage,/Legacy personalized opening/);
+  const legacyPlan=(await q('SELECT id,email_body FROM organization_campaign_plans WHERE advertiser_id=$1',[legacyAdvertiser])).rows[0];assert.equal(legacyPlan.email_body,'Legacy personalized opening. Thank you.');
+  // Explicitly removing all options and saving is a user's choice, not an invitation to refill.
+  legacy=await post('/org-campaign-plans/'+legacyPlan.id+base,{...legacyBody,...hidden(legacyPage),additional_placement_2:'',additional_placement_3:''});assert.equal(legacy.status,303,await legacy.text());
+  legacyPage=await(await get(legacyPath)).text();assert.deepEqual(selectedOptions(legacyPage),['','']);assert.doesNotMatch(legacyPage,/opportunities automatically selected/);
   const res=await post(create,body);assert.equal(res.status,303,await res.text());
   let p=(await q('SELECT * FROM organization_campaign_plans WHERE advertiser_id=$1',[a])).rows[0];
   const options=(await q('SELECT inventory_id FROM organization_campaign_placement_options WHERE plan_id=$1 ORDER BY position',[p.id])).rows;assert.deepEqual(options.map(x=>x.inventory_id),[mag,field]);

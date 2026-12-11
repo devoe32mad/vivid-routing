@@ -10,7 +10,7 @@ async function load(q,s){
  const native=await data.load(q,s);
  const inventory=(await q(`SELECT o.*,p.name AS location_name,g.name AS program_name,g.program_type,g.public_image_url AS program_image FROM organization_opportunities o JOIN spaces p ON p.id=o.space_id AND p.organization_id=o.organization_id LEFT JOIN organization_programs g ON g.id=o.program_id AND g.organization_id=o.organization_id WHERE o.organization_id=$1 AND o.space_id=ANY($2::int[]) ORDER BY o.title,o.id`,[s.organizationId,s.locationIds])).rows;
  const users=(await q(`SELECT u.id,u.name,ou.role FROM organization_users ou JOIN users u ON u.id=ou.user_id WHERE ou.organization_id=$1 AND ou.is_active AND COALESCE(u.account_status,'active')='active' ORDER BY u.name,u.id`,[s.organizationId])).rows;
- const plans=(await q(`SELECT p.*,m.outreach_mode,m.follow_up_mode,m.follow_up_days,m.initial_simulated_at,m.follow_up_due_at,m.follow_up_simulated_at,m.stopped_at,m.stop_reason FROM organization_campaign_plans p LEFT JOIN organization_campaign_outreach m ON m.plan_id=p.id AND m.organization_id=p.organization_id WHERE p.organization_id=$1 AND p.location_id=ANY($2::int[]) AND p.advertiser_id=ANY($3::int[]) AND (p.sales_opportunity_id IS NULL OR p.sales_opportunity_id=ANY($4::int[])) AND NOT EXISTS (SELECT 1 FROM organization_campaign_placement_options x WHERE x.plan_id=p.id AND (x.organization_id<>p.organization_id OR NOT(x.location_id=ANY($2::int[])))) ORDER BY p.updated_at DESC,p.id`,[s.organizationId,s.locationIds,native.advertisers.map(a=>a.id),native.opportunities.map(o=>o.id)])).rows;
+ const plans=(await q(`SELECT p.*,m.outreach_mode,m.follow_up_mode,m.follow_up_days,m.initial_simulated_at,m.follow_up_due_at,m.follow_up_simulated_at,m.stopped_at,m.stop_reason,EXISTS(SELECT 1 FROM organization_campaign_plan_activity a WHERE a.organization_id=p.organization_id AND a.plan_id=p.id AND a.snapshot->>'placement_options_confirmed'='true') AS placement_options_confirmed FROM organization_campaign_plans p LEFT JOIN organization_campaign_outreach m ON m.plan_id=p.id AND m.organization_id=p.organization_id WHERE p.organization_id=$1 AND p.location_id=ANY($2::int[]) AND p.advertiser_id=ANY($3::int[]) AND (p.sales_opportunity_id IS NULL OR p.sales_opportunity_id=ANY($4::int[])) AND NOT EXISTS (SELECT 1 FROM organization_campaign_placement_options x WHERE x.plan_id=p.id AND (x.organization_id<>p.organization_id OR NOT(x.location_id=ANY($2::int[])))) ORDER BY p.updated_at DESC,p.id`,[s.organizationId,s.locationIds,native.advertisers.map(a=>a.id),native.opportunities.map(o=>o.id)])).rows;
  const options=(await q('SELECT * FROM organization_campaign_placement_options WHERE organization_id=$1 AND plan_id=ANY($2::int[]) ORDER BY position',[s.organizationId,plans.map(p=>p.id)])).rows;
  for(const p of plans)p.placement_options=options.filter(x=>x.plan_id===p.id);
  const org=(await q('SELECT slug FROM organizations WHERE id=$1',[s.organizationId])).rows[0];
@@ -22,6 +22,36 @@ async function canPrice(q,s,location){return s.canManage||(await q('SELECT 1 FRO
 function defaults(s,d,i,a){const assigned=d.model.roots.find(r=>r.kind==='opportunity'&&r.id===i.id),rep=d.model.reps.find(r=>r.id===assigned?.rep_id);const owner=a.account_owner_user_id||rep?.user_id||s.actor;const p={owner_user_id:owner,quoted_price:i.price,pricing_unit:i.pricing_unit||'',term_length:i.suggested_term_length,term_unit:i.suggested_term_unit||'',recipient_email:a.contact_email||'',due_date:'',status:'Draft',version:0};return {...p,estimated_total:estimate(p.quoted_price,p.pricing_unit,p.term_length,p.term_unit),...email(s,i,a,p,d.marketplace)};}
 function email(s,i,a,p,market=''){return copy.draft(s,a,[copy.placement(i,market,p)],market);}
 const optionKey=i=>i.id+':'+fingerprint(i);
+// Prefer complete published terms and distinct advertising opportunities rather than
+// multiple copies from one inventory batch. Never infer sponsor fit from missing facts.
+const identity=i=>JSON.stringify([i.space_id,i.program_id||null,String(i.title||'').trim().toLowerCase()]);
+function alternativeInventory(d,i,selected=[]){
+ const seen=new Set([identity(i)]),batches=new Set(i.inventory_batch_key?[i.inventory_batch_key]:[]);
+ const candidates=d.inventory.filter(x=>x.id!==i.id&&available(x)).sort((a,b)=>{
+  const complete=x=>Number(Boolean(x.price!=null&&x.pricing_unit&&x.suggested_term_length&&x.suggested_term_unit));
+  return complete(b)-complete(a)||a.title.localeCompare(b.title)||a.id-b.id;
+ });
+ const eligible=[];
+ for(const x of candidates){
+  const chosen=selected.some(o=>o.inventory_id===x.id),key=identity(x);
+  if(!chosen&&(seen.has(key)||x.inventory_batch_key&&batches.has(x.inventory_batch_key)))continue;
+  eligible.push(x);seen.add(key);if(x.inventory_batch_key)batches.add(x.inventory_batch_key);
+ }
+ return eligible;
+}
+async function suggestedOptions(q,s,d,i,p){
+ if(!s.canEdit||p.initial_simulated_at||p.stopped_at||!available(i))return p;
+ const candidates=alternativeInventory(d,i),suggested=[],permissions=new Map();
+ for(const x of candidates){
+  if(!permissions.has(x.space_id))permissions.set(x.space_id,await ownerAllowed(q,s,p.owner_user_id,x.space_id));
+  if(!permissions.get(x.space_id))continue;
+  suggested.push({position:suggested.length+2,inventory_id:x.id,location_id:x.space_id,inventory_snapshot:snapshot(x)});
+  if(suggested.length===2)break;
+ }
+ const fill=!p.placement_options_confirmed&&!(p.placement_options||[]).length&&suggested.length>0;
+ return {...p,suggested_options:suggested,...(fill?{placement_options:suggested,options_auto_filled:true}:{})};
+}
+
 function optionValues(body,existing,d,i){
  const prior=existing?.placement_options||[];
  const provided=['additional_placement_2','additional_placement_3'].some(k=>Object.hasOwn(body,k));
@@ -94,8 +124,10 @@ async function save(q,s,d,body,existing){
   if(!task)task=(await q(`INSERT INTO advertiser_relationship_tasks(organization_id,advertiser_id,sales_opportunity_id,task_description,assigned_user_id,due_date,created_by_user_id,updated_by_user_id) VALUES($1,$2,$3,'Review outreach delivery and sponsor response',$4,$5,$6,$6) RETURNING id`,[s.organizationId,a.id,op.id,op.account_owner_user_id||p.owner_user_id,p.due_date,s.actor])).rows[0];
   row=(await q('UPDATE organization_campaign_plans SET sales_opportunity_id=$1,task_id=$2 WHERE id=$3 RETURNING *',[op.id,task.id,row.id])).rows[0];
  }
+ row.placement_options=options.map(({item,...x})=>x);
+ row.placement_options_confirmed=Boolean(existing?.placement_options_confirmed||Object.hasOwn(body,'additional_placement_2')||Object.hasOwn(body,'additional_placement_3'));
  if(row.sales_opportunity_id)await q('INSERT INTO contract_activity(organization_id,advertiser_id,sales_opportunity_id,user_id,activity_type,comment) VALUES($1,$2,$3,$4,$5,$6)',[s.organizationId,a.id,row.sales_opportunity_id,s.actor,'Campaign plan saved',`Plan #${row.id} version ${row.version}: ${p.status}. Draft only; no email sent. Existing CRM ownership, stage and value are unchanged by later draft edits.`]);
  await q('INSERT INTO organization_campaign_plan_activity(organization_id,plan_id,version,actor_id,action,snapshot) VALUES($1,$2,$3,$4,$5,$6::jsonb)',[s.organizationId,row.id,row.version,s.actor,p.status,JSON.stringify(row)]);
  return row;
 }
-module.exports={load,selections,defaults,email,snapshot,fingerprint,available,values,save,canPrice,optionKey};
+module.exports={load,selections,defaults,email,snapshot,fingerprint,available,values,save,canPrice,optionKey,alternativeInventory,suggestedOptions};

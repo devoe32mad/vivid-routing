@@ -18,7 +18,9 @@ filters cards, changes plan tabs and previews the current email text.
 
 Boundaries: this adapter does not import SJN fixtures, shared browser state,
 simulated contracts/payments, or the preview advertiser portal. The native plan retains one primary placement and permits up to two additional
-individual options in Prepare outreach. The earlier `packages.js` and
+individual options in Prepare outreach. Up to two distinct available alternatives
+are automatically preselected on new or legacy unsent drafts, with the existing
+plan owner's location permissions enforced. Explicit saved choices are retained. The earlier `packages.js` and
 `email-copy.js` template inspired the native placement links, full Marketplace
 link and entitlement-aware benefits. The CRM forecast remains the primary
 quote, not the sum of alternatives. Live company search/AI assistance require their
