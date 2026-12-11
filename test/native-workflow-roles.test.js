@@ -103,7 +103,7 @@ test('native workflow keeps organization roles, plan ownership and linked report
    }finally{await q('ROLLBACK');}
    assert.deepEqual(await financial(),financialBefore);
   });
-  if(process.env.VIVID_ENTERPRISE_PORTAL==='sandbox-replacement-v1')await t.test('Advertisers groups recorded business types, preserves stable accounts and scopes placements and contract values',async()=>{
+  if(process.env.VIVID_ENTERPRISE_PORTAL==='sandbox-replacement-v1')await t.test('Advertisers shows clickable industry cards including zero counts, drills into stable accounts and scopes placements and contract values',async()=>{
    await q('BEGIN');
    try{
     const [dentist,restaurant,foreign]=f.sponsorIds;
@@ -123,15 +123,21 @@ test('native workflow keeps organization roles, plan ownership and linked report
     await q("INSERT INTO contract_items(contract_id,space_id,qr_code_id) VALUES($1,$2,$3),($1,$4,$5)",[cross,f.loc,d.qr,f.hiddenLoc,r.qr]);
     const period='&from=2026-12-01&to=2026-12-08';
     const owner=await request('/org-advertisers'+base+period,cookies['owner-a']);assert.equal(owner.status,200);
-    const html=await owner.text();assert.match(html,/Advertisers by business type/);assert.match(html,/Dentist \(1\)/);assert.match(html,/Restaurant \(1\)/);
-    assert.match(html,new RegExp('data-advertiser-id="'+dentist+'"'));assert.match(html,new RegExp('data-advertiser-id="'+restaurant+'"'));assert.doesNotMatch(html,/Foreign advertiser campaign/);
-    const filtered=await (await request('/org-advertisers'+base+period+'&category=restaurant',cookies['owner-a'])).text();assert.match(filtered,new RegExp('data-advertiser-id="'+restaurant+'"'));assert.doesNotMatch(filtered,new RegExp('data-advertiser-id="'+dentist+'"'));
+    const html=await owner.text();assert.match(html,/Advertisers by business type/);
+    assert.match(html,/data-business-type="dentists" data-count="1"/);assert.match(html,/data-business-type="restaurants" data-count="1"/);assert.match(html,/data-business-type="pizza" data-count="0"/);assert.equal((html.match(/data-business-type="/g)||[]).length,15);
+    assert.doesNotMatch(html,/data-advertiser-id=|Foreign advertiser campaign/,'default view is the category card dashboard, not a long account list');
+    const categoryLink=type=>{const m=html.match(new RegExp('data-business-type="'+type+'" data-count="[0-9]+" href="([^"]+)"'));assert.ok(m);return m[1].replaceAll('&amp;','&').split('#')[0];};
+    const restaurantCard=await request(categoryLink('restaurants'),cookies['owner-a']);assert.equal(restaurantCard.status,200);
+    const filtered=await restaurantCard.text();assert.match(filtered,new RegExp('data-advertiser-id="'+restaurant+'"'));assert.doesNotMatch(filtered,new RegExp('data-advertiser-id="'+dentist+'"'));
+    const empty=await request(categoryLink('pizza'),cookies['owner-a']);assert.equal(empty.status,200);assert.match(await empty.text(),/No linked advertisers match this business type/);
+    const all=await (await request('/org-advertisers'+base+period+'&all=1',cookies['owner-a'])).text();assert.match(all,new RegExp('data-advertiser-id="'+dentist+'"'));assert.match(all,new RegExp('data-advertiser-id="'+restaurant+'"'));assert.doesNotMatch(all,/Foreign advertiser campaign/);
+    const oldCategory=await (await request('/org-advertisers'+base+period+'&category=restaurant',cookies['owner-a'])).text();assert.match(oldCategory,new RegExp('data-advertiser-id="'+restaurant+'"'));
     const detailRoute='/org-advertisers/'+dentist+base+period;
     const oDetail=await request(detailRoute,cookies['owner-a']);assert.equal(oDetail.status,200);const oh=await oDetail.text();
     assert.match(oh,/Engagement by placement and campaign/);assert.match(oh,/Dentist campaign/);assert.match(oh,/Shared confidential contract/);assert.match(oh,/\$10,500\.00/);assert.match(oh,/\$50\.00/);assert.doesNotMatch(oh,/Test-only campaign/);
     for(const name of ['manager-a','reader-a']){
      const list=await request('/org-advertisers'+base+period,cookies[name]);assert.equal(list.status,200);const lh=await list.text();
-     assert.match(lh,/Dentist \(1\)/);assert.doesNotMatch(lh,/Restaurant|Synthetic restricted campus|Shared confidential contract|\$8,000/);
+     assert.match(lh,/data-business-type="dentists" data-count="1"/);assert.match(lh,/data-business-type="restaurants" data-count="0"/);assert.doesNotMatch(lh,/Restaurant campaign|Synthetic restricted campus|Shared confidential contract|\$8,000/);
      const md=await request(detailRoute,cookies[name]);assert.equal(md.status,200);const mh=await md.text();assert.match(mh,/Contract spanning other locations/);assert.match(mh,/\$2,500\.00/);assert.doesNotMatch(mh,/Shared confidential contract|Restaurant campaign|Synthetic restricted campus|\$8,000/);
      assert.equal((await request('/org-advertisers/'+restaurant+base+period,cookies[name])).status,404);
     }
