@@ -91,6 +91,32 @@ test('recorded insights reconcile event totals, stable identities, test exclusio
   await q('INSERT INTO organization_workflow_settings(organization_id,crm_enabled) VALUES($1,false)',[f.org]);
   const crmOff=await insights.load(q,owner,range,now);assert.equal(crmOff.sales.result.crm,false);assert.equal(crmOff.sales.result.repRows.find(x=>x.id===f.rep).updates,1);assert.match(require('../enterprise/placement-insights').render(owner,crmOff),/CRM is off/);
   assert.deepEqual(await before(),salesBefore,'sales insights do not modify underlying records');
+  // Revenue growth: four independently booked, comparable fence placements, not synthetic guesses.
+  const peerIds=[];
+  for(let n=0;n<4;n++){
+   const sponsor=(await q("INSERT INTO advertisers(organization_id,name) VALUES($1,$2) RETURNING id",[f.org,'Comparable dental sponsor '+n])).rows[0].id;
+   const peer=(await q("INSERT INTO organization_opportunities(organization_id,space_id,title,advertising_type,price,annual_price,pricing_unit,suggested_term_length,suggested_term_unit,status,created_at,is_active) VALUES($1,$2,$3,'Fence banner',$4,$4,'Per Year',1,'Years','Sold','2026-01-01',true) RETURNING id",[f.org,f.loc,'Booked comparable fence '+n,1000+100*n])).rows[0].id;
+   peerIds.push(peer);
+   await q("INSERT INTO organization_advertising_requests(organization_id,location_id,opportunity_id,business_name,contact_name,email,phone,destination_url,opportunity_name,price,created_advertiser_id,business_category,status) VALUES($1,$2,$3,$4,'Synthetic contact','peer@example.invalid','Test only','https://example.invalid','Comparable fence',1000,$5,'Dental','Approved')",[f.org,f.loc,peer,'Comparable dental sponsor '+n,sponsor]);
+   await q("INSERT INTO contracts(organization_id,advertiser_id,location_id,opportunity_id,contract_name,status,start_date,end_date,total_contract_value,activated_at) VALUES($1,$2,$3,$4,$5,'Active','2026-01-01','2026-12-31',$6,'2026-01-01')",[f.org,sponsor,f.loc,peer,'Comparable annual fence '+n,1000+100*n]);
+  }
+  // Two competing pending inquiries must not double-count the same available placement.
+  for(const v of [750,850])await q("INSERT INTO organization_advertising_requests(organization_id,location_id,opportunity_id,business_name,contact_name,email,phone,destination_url,opportunity_name,price,pricing_unit,suggested_term_length,suggested_term_unit,status) VALUES($1,$2,$3,'Pending sponsor','Synthetic contact','pending@example.invalid','Test only','https://example.invalid','Old available fence',$4,'Per Year',1,'Years','Pending')",[f.org,f.loc,oldInv,v]);
+  await q("INSERT INTO organization_opportunities(organization_id,space_id,title,advertising_type,price,status,created_at,is_active) VALUES($1,$2,'Reserved inventory','Fence banner',500,'Reserved','2026-10-01',true),($1,$2,'Inactive inventory','Fence banner',500,'Available','2026-10-01',false)",[f.org,f.loc]);
+  const beforeGrowth=await before(),growthPage=await insights.load(q,owner,range,now),g=growthPage.sales.result.growth;
+  const opportunity=g.opportunities.find(o=>o.id===oldInv);
+  assert.equal(opportunity.pricing.state,'below');assert.equal(opportunity.pricing.count,4);assert.equal(opportunity.pricing.sponsors,4);assert.equal(opportunity.pricing.median,115000n);assert.equal(opportunity.termValue,75000n);
+  assert.equal(opportunity.suggestedCategory.label,'Dental');assert.ok(opportunity.suggestedCategory.advertisers>=4);assert.equal(opportunity.pendingCount,2);
+  assert.equal(g.pendingPotential,85000n);assert.equal(g.pendingPlacements,1);assert.ok(g.renewalReviews.some(c=>peerIds.includes(c.op?.id)&&c.pricing.count>=3));
+  const u=g.utilization.total;assert.equal(u.booked,6);assert.equal(u.available,2);assert.equal(u.reserved,1);assert.equal(u.eligible,9);assert.ok(u.excluded>=1);assert.equal(u.utilization,6/9*100);
+  assert.equal(g.utilization.location.find(x=>x.key===f.loc).booked,5);
+  const growthHTML=require('../enterprise/placement-insights').render(owner,growthPage);
+  assert.match(growthHTML,/Revenue growth opportunities/);assert.match(growthHTML,/Inventory utilization/);assert.match(growthHTML,/Intelligent pricing review/);assert.match(growthHTML,/Revenue outlook/);assert.match(growthHTML,/Below comparable median/);assert.match(growthHTML,/\$1,150\.00/);assert.match(growthHTML,new RegExp('org-sponsor-discovery[^"]*inventory_id='+oldInv+'[^"]*keywords=Dental'));
+  assert.match(growthHTML,/must not be added together/);
+  const noPeers=require('../enterprise/revenue-insights').pricingReview(opportunity,75000n,365,new Map());assert.equal(noPeers.state,'insufficient');
+  assert.equal(require('../enterprise/revenue-insights').termDays({suggested_term_length:2,suggested_term_unit:'Issues'},'2026-12-11'),null);
+  assert.deepEqual(await before(),beforeGrowth,'growth recommendations do not write records or send outreach');
+
 
  }finally{await db.close();if(old===undefined)delete process.env.STAGING_QA_PASSWORD;else process.env.STAGING_QA_PASSWORD=old;}
 });

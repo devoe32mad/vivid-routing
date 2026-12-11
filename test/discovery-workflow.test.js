@@ -16,6 +16,7 @@ test('discovery and reviewed suggestions preserve identity, scope, optional CRM 
  for(const n of ['owner-a','owner-b','manager-a','reader-a']){const r=await fetch(origin+'/fixture/'+n);await r.text();cookies[n]=r.headers.getSetCookie().map(c=>c.split(';')[0]).join('; ');}
  const get=async(n,path)=>{const r=await fetch(origin+path,{headers:{cookie:cookies[n]},redirect:'manual'});await r.clone().text();return r;},post=async(n,path,body)=>{const r=await fetch(origin+path,{method:'POST',redirect:'manual',headers:{cookie:cookies[n],'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams(body)});await r.clone().text();return r;};
  const base='?organization_id='+f.org,entry='/org-sponsor-discovery'+base+'&inventory_id='+f.inventory;
+ const prefilled=await(await get('owner-a',entry+'&keywords=Dental')).text();assert.match(prefilled,/name="keywords" value="Dental"/);assert.match(prefilled,/Search keyword prefilled for review/);assert.equal(searches,0,'insight link opens the form, never starts a search');
  let html=await(await get('owner-a',entry)).text();assert.match(html,/Sample search only/);let search={...hidden(html),keywords:'Dental',search_location:'Naples, Florida',confirm_search:'yes'};
  const count=async table=>(await q('SELECT count(*)::int n FROM '+table)).rows[0].n,originalAds=await count('advertisers'),originalOps=await count('advertiser_sales_opportunities');
  assert.equal((await post('owner-a','/org-sponsor-searches'+base,{...search,csrf:'bad'})).status,403);assert.equal(searches,0);
