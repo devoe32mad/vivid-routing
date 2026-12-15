@@ -18,7 +18,7 @@ function create(fetcher, env) {
  if (!providerId && !canSend) return null;
 
  async function call(path, key, options={}) {
-  const {method='GET', payload, params} = options;
+  const {method='GET', payload, params, operation='reply check'} = options;
   const headers = {accept:'application/json','x-api-key':key};
   if (payload) headers['content-type'] = 'application/json';
   const url = new URL(path, API);
@@ -26,8 +26,11 @@ function create(fetcher, env) {
   const response = await fetcher(url.href, {method, headers,
    body:payload ? JSON.stringify(payload) : undefined, redirect:'error',signal:AbortSignal.timeout(10000)});
   if (!response.ok) {
-   await response.body?.cancel();
-   throw Object.assign(Error('Apollo test request failed.'), {status:response.status});
+   const details=await response.json().catch(()=>null);
+   const code=details?.error_code??details?.code;
+   const safeCode=typeof code==='string'&&/^[a-z][a-z0-9_]{2,63}$/i.test(code)?` (${code})`:'';
+   throw Object.assign(Error('Apollo test request failed.'), {status:response.status,
+    apolloFailure:`Apollo ${operation} returned HTTP ${response.status}${safeCode}.`});
   }
   return response.json();
  }
@@ -36,12 +39,12 @@ function create(fetcher, env) {
   providerId, canSend, recipient,
   async prepare({planId,subject,text}) {
    if (!canSend) throw Error('Apollo sending is disabled in this sandbox.');
-   const {contact} = await call(`contacts/${contactId}`,sendKey);
+   const {contact} = await call(`contacts/${contactId}`,sendKey,{operation:'contact check'});
    if (contact?.id !== contactId || contact.email?.trim().toLowerCase() !== recipient || contact.email_unsubscribed) {
     throw Object.assign(Error('The Apollo contact is outside the sandbox test.'),{status:409});
    }
    // Creating an empty sequence cannot send mail. Only the one configured test contact is enrolled later.
-   const {emailer_campaign: campaign} = await call('sequences',sendKey,{method:'POST',payload:{
+   const {emailer_campaign: campaign} = await call('sequences',sendKey,{method:'POST',operation:'sequence setup',payload:{
     name:`Vivid Private Sandbox · Plan ${planId}`,active:true,emailer_schedule_id:scheduleId,
     max_emails_per_day:1,mark_finished_if_reply:true,mark_paused_if_ooo:true,
     emailer_steps:[{position:1,type:'auto_email',wait_time:0,wait_mode:'minute',emailer_touches:[{
@@ -57,9 +60,14 @@ function create(fetcher, env) {
    const params = new URLSearchParams({emailer_campaign_id:testSequenceId,'contact_ids[]':contactId,
     send_email_from_email_account_id:mailboxId,send_email_from_email_address:sender,status:'active',
     sequence_finished_in_other_campaigns:'true'});
-   const data = await call(`emailer_campaigns/${testSequenceId}/add_contact_ids`,sendKey,{method:'POST',params});
+   const data = await call(`emailer_campaigns/${testSequenceId}/add_contact_ids`,sendKey,{method:'POST',params,operation:'enrollment'});
    if(data.contacts?.length === 1 && data.contacts[0].id === contactId)return true;
-   if(data.skipped_contact_ids?.[contactId])return false;
+   const skipped=data.skipped_contact_ids?.[contactId];
+   if(skipped){
+    const reason=typeof skipped==='string'&&/^[a-z][a-z0-9_]{2,95}$/.test(skipped)?` (${skipped})`:'';
+    throw Object.assign(Error('Apollo skipped the test recipient.'),{status:409,
+     apolloFailure:`Apollo skipped the test recipient${reason}.`});
+   }
    throw Error('Apollo did not confirm the test enrollment.');
   },
   async check(receipt) {

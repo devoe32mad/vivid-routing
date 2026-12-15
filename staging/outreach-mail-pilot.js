@@ -20,7 +20,9 @@ const SCHEMA=`CREATE TABLE IF NOT EXISTS staging_outreach_email_pilots (
 ALTER TABLE staging_outreach_email_pilots ADD COLUMN IF NOT EXISTS provider text NOT NULL DEFAULT 'resend'
  CHECK(provider IN ('resend','apollo'));
 ALTER TABLE staging_outreach_email_pilots ALTER COLUMN reply_address DROP NOT NULL;
-ALTER TABLE staging_outreach_email_pilots ADD COLUMN IF NOT EXISTS apollo_sequence_id text UNIQUE;`;
+ALTER TABLE staging_outreach_email_pilots ADD COLUMN IF NOT EXISTS apollo_sequence_id text UNIQUE;
+ALTER TABLE staging_outreach_email_pilots ADD COLUMN IF NOT EXISTS apollo_failure text;
+ALTER TABLE staging_outreach_email_pilots ADD COLUMN IF NOT EXISTS apollo_retried_at timestamptz;`;
 const pending=`p.status='Reviewed' AND m.initial_simulated_at IS NOT NULL
  AND m.follow_up_mode='automatic' AND m.follow_up_due_at>clock_timestamp()
  AND m.follow_up_simulated_at IS NULL AND m.stopped_at IS NULL
@@ -86,12 +88,20 @@ function create({q,pool,organizationId,transport,apollo,simulation}){
    if(!linked.rows.length)throw fail('This plan has a test already, or the Apollo message is linked to another plan.',409);
   });
  }
- async function sendApolloTest(s,planId,version){
+ async function sendApolloTest(s,planId,version,{retry=false}={}){
   if(!apollo?.canSend)throw fail('Private Apollo sending is disabled.',409);
   const recipient=apollo.recipient;
   const plan=await transaction(pool,async query=>{
    const p=await eligiblePlan(query,s,planId,{beforeFirstSend:true,recipient});
    if(String(p.version)!==String(version))throw fail('The campaign changed. Reload before continuing.',409);
+   if(retry){
+    const resumed=(await query(`UPDATE staging_outreach_email_pilots SET state='attempting',apollo_retried_at=now()
+     WHERE organization_id=$1 AND plan_id=$2 AND provider='apollo' AND state='rejected'
+     AND apollo_sequence_id IS NOT NULL AND provider_id IS NULL AND apollo_retried_at IS NULL RETURNING apollo_sequence_id`,
+    [organizationId,p.id])).rows[0];
+    if(!resumed)throw fail('The rejected Apollo attempt cannot be retried.',409);
+    return {...p,apollo_sequence_id:resumed.apollo_sequence_id};
+   }
    const claimed=await query(`INSERT INTO staging_outreach_email_pilots
     (plan_id,organization_id,requested_by,provider,state) VALUES($1,$2,$3,'apollo','attempting')
     ON CONFLICT DO NOTHING RETURNING plan_id`,[p.id,organizationId,s.actor]);
@@ -100,22 +110,34 @@ function create({q,pool,organizationId,transport,apollo,simulation}){
    return p;
   });
   try{
-   const sequenceId=await apollo.prepare({planId:plan.id,subject:('[Vivid private test] '+plan.email_subject).slice(0,200),
-    text:'Private Vivid sandbox test. Reply to check that the simulated follow-up stops.\n\n'+plan.email_body});
-   // Commit the sequence ID before enrollment so polling can recover from an ambiguous provider response.
-   await q(`UPDATE staging_outreach_email_pilots SET apollo_sequence_id=$3
-    WHERE organization_id=$1 AND plan_id=$2 AND state='attempting'`,[organizationId,plan.id,sequenceId]);
+   let sequenceId=plan.apollo_sequence_id;
+   if(retry){
+    const existing=await apollo.check({apollo_sequence_id:sequenceId});
+    if(existing.providerId){
+     await q(`UPDATE staging_outreach_email_pilots SET state='accepted',provider_id=$3,apollo_failure=NULL
+      WHERE organization_id=$1 AND plan_id=$2 AND state='attempting'`,[organizationId,plan.id,existing.providerId]);
+     return;
+    }
+   }else{
+    sequenceId=await apollo.prepare({planId:plan.id,subject:('[Vivid private test] '+plan.email_subject).slice(0,200),
+     text:'Private Vivid sandbox test. Reply to check that the simulated follow-up stops.\n\n'+plan.email_body});
+    // Commit the sequence ID before enrollment so polling can recover from an ambiguous provider response.
+    await q(`UPDATE staging_outreach_email_pilots SET apollo_sequence_id=$3
+     WHERE organization_id=$1 AND plan_id=$2 AND state='attempting'`,[organizationId,plan.id,sequenceId]);
+   }
    await transaction(pool,async query=>{
     const p=await eligiblePlan(query,s,plan.id,{recipient});
     if(p.version!==plan.version)throw fail('The campaign changed. Reload before continuing.',409);
     await outreach.assertPilotRecipients(query,p,recipient);
-    const accepted=await apollo.enroll(sequenceId);
-    await query(`UPDATE staging_outreach_email_pilots SET state=$3 WHERE organization_id=$1 AND plan_id=$2 AND state='attempting'`,
-     [organizationId,plan.id,accepted?'accepted':'rejected']);
+    await apollo.enroll(sequenceId);
+    await query(`UPDATE staging_outreach_email_pilots SET state='accepted',apollo_failure=NULL
+     WHERE organization_id=$1 AND plan_id=$2 AND state='attempting'`,[organizationId,plan.id]);
    });
   }catch(error){
    const state=[400,401,403,404,409,422].includes(error?.status)?'rejected':'uncertain';
-   await q(`UPDATE staging_outreach_email_pilots SET state=$3 WHERE organization_id=$1 AND plan_id=$2 AND state='attempting'`,[organizationId,plan.id,state]);
+   await q(`UPDATE staging_outreach_email_pilots SET state=$3,apollo_failure=$4
+    WHERE organization_id=$1 AND plan_id=$2 AND state='attempting'`,
+   [organizationId,plan.id,state,error.apolloFailure??null]);
   }
  }
  async function canFollowUp(query,p){
@@ -176,7 +198,9 @@ function create({q,pool,organizationId,transport,apollo,simulation}){
   app.get(path,handle(async(req,res,s)=>{
    const plans=(await q(`SELECT p.id,p.version,a.name,p.inventory_snapshot->>'title' AS placement,
     COALESCE((${pending}),false) AS pending,t.provider,t.state,t.delivery_event,t.replied_at,t.check_failed,
-    COALESCE((${apolloReady}),false) AS apollo_ready,m.stop_reason,
+    COALESCE((${apolloReady}),false) AS apollo_ready,m.stop_reason,t.apollo_failure,
+    t.provider='apollo' AND t.state='rejected' AND t.apollo_sequence_id IS NOT NULL AND t.provider_id IS NULL
+     AND t.apollo_retried_at IS NULL AS apollo_retry,
     EXISTS(SELECT 1 FROM staging_outreach_email_pilots linked WHERE linked.provider_id=$2) AS apollo_linked
     ${planSource} LEFT JOIN staging_outreach_email_pilots t ON t.plan_id=p.id AND t.organization_id=p.organization_id
     WHERE p.organization_id=$1 AND ((${pending}) OR t.plan_id IS NOT NULL OR ($3::boolean AND (${apolloReady})))
@@ -192,9 +216,13 @@ function create({q,pool,organizationId,transport,apollo,simulation}){
     const send=transport&&p.pending&&!p.state?`<form method="post" action="${path}">${fields}
      <label><input type="checkbox" name="confirm" value="yes" required> Send one real test email to ${RECIPIENT}</label><button>Send test email</button></form>`:'';
     const sendApollo=apollo?.canSend&&p.apollo_ready&&!p.state?apolloTestForm(s,p,token(req),apollo.recipient):'';
+    const retryApollo=apollo?.canSend&&p.pending&&p.apollo_retry?`<form method="post" action="${path}">${fields}
+     <input type="hidden" name="version" value="${p.version}">
+     <label><input type="checkbox" name="confirm" value="yes" required> Retry one Apollo test email to ${h(apollo.recipient)}</label>
+     <button name="provider" value="apollo-retry">Retry Apollo test</button></form>`:'';
     const link=apollo?.providerId&&p.pending&&!p.state&&!p.apollo_linked?`<form method="post" action="${path}">${fields}
      <button name="provider" value="apollo">Link existing Apollo test</button></form>`:'';
-    return `<article><h2>${h(p.name)} · ${h(p.placement)}</h2><p>${h(state+check)}</p>${sendApollo}${link}${send}</article>`;
+    return `<article><h2>${h(p.name)} · ${h(p.placement)}</h2><p>${h(state+check)}</p>${p.apollo_failure?`<p>${h(p.apollo_failure)}</p>`:''}${sendApollo}${retryApollo}${link}${send}</article>`;
    }).join('');
    const instructions=apollo?.canSend?'Use a reviewed plan with automatic follow-up. Vivid saves the Apollo message and checks for replies.':
     apollo?'Link the existing Apollo test to a plan to check its reply.':transport?`The private test can send one email to ${RECIPIENT}.`:'Set up the private mail connection to enable test email.';
@@ -206,7 +234,9 @@ function create({q,pool,organizationId,transport,apollo,simulation}){
    if(req.body.provider==='apollo')await linkApolloTest(s,id(req.body.plan_id));
    else{
     if(req.body.confirm!=='yes')throw fail('Confirm that you want to send the test email.',400);
-    if(req.body.provider==='apollo-send')await sendApolloTest(s,id(req.body.plan_id),req.body.version);
+    if(req.body.provider==='apollo-send'||req.body.provider==='apollo-retry'){
+     await sendApolloTest(s,id(req.body.plan_id),req.body.version,{retry:req.body.provider==='apollo-retry'});
+    }
     else await sendTest(s,id(req.body.plan_id));
    }
    res.redirect(303,url(s,path));

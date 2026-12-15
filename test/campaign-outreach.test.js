@@ -15,7 +15,7 @@ test('manual and automatic outreach/follow-up are independent; CRM stays populat
  await q(mailPilot.SCHEMA);
  const contactId='1'.repeat(24),mailboxId='2'.repeat(24),scheduleId='3'.repeat(24);
  const testEmail='michaelandrewdevoe@gmail.com',sequences=new Map();
- let enrollments=0;
+ let enrollments=0,rejectNextEnrollment=false;
  const json=data=>new Response(JSON.stringify(data));
  const apollo=apolloProvider.create(async(address,options)=>{
   const url=new URL(address);
@@ -43,6 +43,10 @@ test('manual and automatic outreach/follow-up are independent; CRM stays populat
    assert.equal(url.searchParams.get('send_email_from_email_account_id'),mailboxId);
    const sequenceId=url.searchParams.get('emailer_campaign_id');
    assert.ok(sequences.has(sequenceId));
+   if(rejectNextEnrollment){
+    rejectNextEnrollment=false;
+    return new Response(JSON.stringify({error_code:'invalid_request'}),{status:422});
+   }
    const messageId=(++enrollments).toString(16).padStart(24,'0');
    const sequence=sequences.get(sequenceId);
    sequence.message={id:messageId,contact_id:contactId,emailer_campaign_id:sequenceId,status:'scheduled',replied:false};
@@ -275,6 +279,24 @@ test('manual and automatic outreach/follow-up are independent; CRM stays populat
  for(let pass=0;pass<2;pass++)await outreach.runDue(q,pool,provider.outreach,new Date(),pilot.canFollowUp);
  assert.deepEqual(await deliveries(noReplyTest.p.id),[{kind:'initial',mode:'simulation'},{kind:'follow_up',mode:'simulation'}]);
 
+ const retryTest=await apolloTest('apollo-enrollment-retry');
+ rejectNextEnrollment=true;
+ assert.equal((await sendApollo(retryTest)).status,303);
+ const rejected=await binding(retryTest);
+ assert.equal(rejected.state,'rejected');
+ assert.match(rejected.apollo_failure,/HTTP 422/);
+ const retryForm=await (await get(pilotPath)).text();
+ assert.match(retryForm,/Retry Apollo test/);
+ const beforeRetry=sequences.size;
+ const retryBody={...hidden(retryForm),plan_id:retryTest.p.id,version:retryTest.p.version,provider:'apollo-retry',confirm:'yes'};
+ assert.equal((await post(pilotPath,retryBody)).status,303);
+ assert.equal((await post(pilotPath,retryBody)).status,409);
+ assert.equal(sequences.size,beforeRetry);
+ assert.equal((await binding(retryTest)).apollo_sequence_id,rejected.apollo_sequence_id);
+ Object.assign(sequences.get(rejected.apollo_sequence_id).message,{status:'completed',replied:true});
+ await pilot.poll();
+ assert.equal((await record(retryTest.p.id)).stop_reason,'Test email reply detected');
+
  const optOutTest=await apolloTest('apollo-unsubscribe');
  assert.equal((await sendApollo(optOutTest)).status,303);
  const optOutMessage=sequences.get((await binding(optOutTest)).apollo_sequence_id).message;
@@ -284,7 +306,7 @@ test('manual and automatic outreach/follow-up are independent; CRM stays populat
  assert.deepEqual(await deliveries(optOutTest.p.id),[{kind:'initial',mode:'simulation'}]);
  const suppressedApollo=await apolloTest('apollo-after-unsubscribe');
  assert.equal((await sendApollo(suppressedApollo)).status,409);
- assert.equal(enrollments,3);
+ assert.equal(enrollments,4);
  assert.deepEqual(await deliveries(suppressedApollo.p.id),[]);
 
  // The Apollo transport was mocked. No live transport or sales transaction is invoked.
