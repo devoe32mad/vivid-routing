@@ -33,6 +33,8 @@ test('three native placement alternatives, correct direct links, automatic date 
   assert.match(html,/3 available opportunities automatically selected/);
   const initialEmail=html.match(/<textarea name="email_body"[^>]*>([\s\S]*?)<\/textarea>/)[1];
   for(const [loc,id] of [[f.loc,gym],[f.hiddenLoc,mag],[f.loc,field]])assert.ok(initialEmail.includes('https://private.example.invalid/advertise/synthetic-school-test/location/'+loc+'/opportunity/'+id),'linked in initial email without extra selections');
+  assert.match(initialEmail,/Schedule offers to switch automatically by time of day, day of the week, or event date/);
+  assert.match(initialEmail,/See which offers drive clicks and tracked conversions/);
 
   const findLink=(page,match)=>[...page.matchAll(/href="([^"]+)"/g)].map(m=>m[1].replaceAll('&amp;','&')).find(href=>match.test(href));
   const selection={additional_placement_2:magKey,additional_placement_3:fieldKey};
@@ -104,7 +106,8 @@ test('three native placement alternatives, correct direct links, automatic date 
   const options=(await q('SELECT inventory_id FROM organization_campaign_placement_options WHERE plan_id=$1 ORDER BY position',[p.id])).rows;assert.deepEqual(options.map(x=>x.inventory_id),[mag,field]);
   const receipt=(await q("SELECT body FROM organization_campaign_outreach_receipts WHERE plan_id=$1 AND kind='initial'",[p.id])).rows[0].body;
   for(const [loc,id] of [[f.loc,gym],[f.hiddenLoc,mag],[f.loc,field]])assert.ok(receipt.includes(market+'/location/'+loc+'/opportunity/'+id));
-  assert.ok(receipt.includes('VIEW ALL AVAILABLE SPONSORSHIP OPPORTUNITIES →\n'+market));assert.match(receipt,/Performance features/);
+  assert.ok(receipt.includes('VIEW ALL AVAILABLE SPONSORSHIP OPPORTUNITIES →\n'+market));assert.match(receipt,/eligible Vivid Performance features/);
+  assert.match(receipt,/Schedule offers to switch automatically by time of day, day of the week, or event date/);
   assert.equal((await q('SELECT estimated_value FROM advertiser_sales_opportunities WHERE id=$1',[p.sales_opportunity_id])).rows[0].estimated_value,'1000.00');
   const timing=(await q('SELECT initial_simulated_at,follow_up_due_at FROM organization_campaign_outreach WHERE plan_id=$1',[p.id])).rows[0];
   assert.equal(new Date(timing.follow_up_due_at)-new Date(timing.initial_simulated_at),5*86400000);

@@ -11,7 +11,14 @@ function placement(i,market,quote){
 // This pure function also runs in the browser to update the preview.
 function block(items,market){
  const currency=n=>n==null||n===''?'Pricing to be confirmed':Number(n).toLocaleString('en-US',{style:'currency',currency:'USD'});
- return 'SPONSORSHIP OPTIONS\n'+(items.length>1?'These are individual options to compare, not a combined package price.\n':'')+'\n'+items.map(i=>'• '+i.title+' — '+i.location+'\n  '+currency(i.price)+(i.billing&&i.price!=null&&i.price!==''?' '+i.billing:'')+' · '+(i.term&&i.unit?i.term+' '+(Number(i.term)===1?i.unit.replace(/s$/i,''):i.unit):'Term to be confirmed')+(i.description?'\n  '+i.description:'')+(i.link?'\nView '+i.title+' →\n'+i.link:'')).join('\n\n')+'\n\nHOW YOUR BUSINESS COULD BENEFIT\n\n• Build visibility while supporting our organization.\n• After approval and onboarding, manage placement details and artwork in your Vivid advertiser portal.\n• See recorded scans for placements with active QR codes.\n• With eligible Performance features, update offers or destinations without reprinting, track clicks and configured conversions, review performance insights and reports, and manage online campaigns. Features depend on your plan and tracking setup.'+(market?'\n\nVIEW ALL AVAILABLE SPONSORSHIP OPPORTUNITIES →\n'+market:'')+'\n\nAvailability, prices, terms and eligible features are subject to confirmation.';
+ const benefits=[
+  '• Build visibility while supporting our organization.',
+  '• After approval and onboarding, manage placement details and artwork in your Vivid advertiser portal.',
+  '• See recorded scans for placements with active QR codes.',
+  '• With eligible Vivid Performance features, update deals anytime using the same printed QR code. Schedule offers to switch automatically by time of day, day of the week, or event date so people have a timely reason to act when they scan.',
+  '• See which offers drive clicks and tracked conversions, review performance reports and insights, and manage online campaigns. Performance features depend on your plan and tracking setup.'
+ ].join('\n');
+ return 'SPONSORSHIP OPTIONS\n'+(items.length>1?'These are individual options to compare, not a combined package price.\n':'')+'\n'+items.map(i=>'• '+i.title+' — '+i.location+'\n  '+currency(i.price)+(i.billing&&i.price!=null&&i.price!==''?' '+i.billing:'')+' · '+(i.term&&i.unit?i.term+' '+(Number(i.term)===1?i.unit.replace(/s$/i,''):i.unit):'Term to be confirmed')+(i.description?'\n  '+i.description:'')+(i.link?'\nView '+i.title+' →\n'+i.link:'')).join('\n\n')+'\n\nHOW YOUR BUSINESS COULD BENEFIT\n\n'+benefits+(market?'\n\nVIEW ALL AVAILABLE SPONSORSHIP OPPORTUNITIES →\n'+market:'')+'\n\nAvailability, prices, terms and eligible features are subject to confirmation.';
 }
 function merge(body,items,market){
  const generated=block(items,market),start=body.indexOf('SPONSORSHIP OPTIONS\n'),endText='Availability, prices, terms and eligible features are subject to confirmation.',end=body.indexOf(endText,start);
