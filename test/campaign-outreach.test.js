@@ -14,6 +14,7 @@ test('manual and automatic outreach/follow-up are independent; CRM stays populat
  const provider=require('../staging/discovery-provider').create(q,{baseUrl:publicOrigin});
  await q(mailPilot.SCHEMA);
  const contactId='1'.repeat(24),mailboxId='2'.repeat(24),scheduleId='3'.repeat(24);
+ const recoveredSequenceId='d'.repeat(24),recoveredMessageId='4'.repeat(24);
  const testEmail='michaelandrewdevoe@gmail.com',sequences=new Map();
  let enrollments=0,rejectNextEnrollment=false;
  const json=data=>new Response(JSON.stringify(data));
@@ -59,7 +60,8 @@ test('manual and automatic outreach/follow-up are independent; CRM stays populat
   const message=sequences.get(url.searchParams.get('emailer_campaign_ids[]')).message;
   return json({emailer_messages:message?[message]:[]});
  },{OUTREACH_APOLLO_PILOT_KEY:'test_read_key',OUTREACH_APOLLO_PILOT_SEND_KEY:'test_send_key',
-  OUTREACH_APOLLO_PILOT_CONTACT_ID:contactId,OUTREACH_APOLLO_PILOT_EMAIL_ACCOUNT_ID:mailboxId,OUTREACH_APOLLO_PILOT_SCHEDULE_ID:scheduleId});
+  OUTREACH_APOLLO_PILOT_CONTACT_ID:contactId,OUTREACH_APOLLO_PILOT_EMAIL_ACCOUNT_ID:mailboxId,OUTREACH_APOLLO_PILOT_SCHEDULE_ID:scheduleId,
+  OUTREACH_APOLLO_PILOT_RECOVER_SEQUENCE_ID:recoveredSequenceId,OUTREACH_APOLLO_PILOT_RECOVER_MESSAGE_ID:recoveredMessageId});
  const app=express();app.use(express.urlencoded({extended:false}));app.use(session({secret:'test-only',resave:false,saveUninitialized:false}));
  app.use('/_staging/outreach/opt-out',(req,res,next)=>{
   if(req.method==='POST'&&req.get('origin')!==publicOrigin)return res.sendStatus(403);
@@ -296,6 +298,22 @@ test('manual and automatic outreach/follow-up are independent; CRM stays populat
  Object.assign(sequences.get(rejected.apollo_sequence_id).message,{status:'completed',replied:true});
  await pilot.poll();
  assert.equal((await record(retryTest.p.id)).stop_reason,'Test email reply detected');
+
+ const recoveryTest=await apolloTest('apollo-connector-send');
+ rejectNextEnrollment=true;
+ assert.equal((await sendApollo(recoveryTest)).status,303);
+ assert.equal((await binding(recoveryTest)).state,'rejected');
+ assert.equal((await binding(recoveryTest)).apollo_sequence_id,recoveredSequenceId);
+ const recoveredSequence=sequences.get(recoveredSequenceId);
+ recoveredSequence.message={id:'9'.repeat(24),contact_id:contactId,emailer_campaign_id:recoveredSequenceId,status:'completed',replied:true};
+ await pilot.poll();
+ assert.equal((await binding(recoveryTest)).provider_id,null);
+ assert.ok((await record(recoveryTest.p.id)).follow_up_due_at);
+ recoveredSequence.message.id=recoveredMessageId;
+ await pilot.poll();
+ assert.equal((await binding(recoveryTest)).provider_id,`apollo:${recoveredMessageId}`);
+ assert.equal((await binding(recoveryTest)).apollo_failure,null);
+ assert.equal((await record(recoveryTest.p.id)).stop_reason,'Test email reply detected');
 
  const optOutTest=await apolloTest('apollo-unsubscribe');
  assert.equal((await sendApollo(optOutTest)).status,303);

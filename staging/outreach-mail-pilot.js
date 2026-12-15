@@ -158,9 +158,10 @@ function create({q,pool,organizationId,transport,apollo,simulation}){
   const rows=(await q(`SELECT t.* FROM staging_outreach_email_pilots t
    JOIN organization_campaign_outreach m ON m.plan_id=t.plan_id AND m.organization_id=t.organization_id
    WHERE t.organization_id=$1 AND t.provider=ANY($2::text[]) AND t.reply_id IS NULL
-   AND (t.state='accepted' OR (t.apollo_sequence_id IS NOT NULL AND t.state IN ('attempting','uncertain')))
+   AND (t.state='accepted' OR (t.apollo_sequence_id IS NOT NULL AND t.state IN ('attempting','uncertain'))
+    OR (t.provider='apollo' AND t.state='rejected' AND t.apollo_sequence_id=$3))
    AND m.follow_up_due_at IS NOT NULL AND m.follow_up_simulated_at IS NULL AND m.stopped_at IS NULL
-   ORDER BY t.checked_at NULLS FIRST,t.plan_id LIMIT 3`,[organizationId,enabledProviders])).rows;
+   ORDER BY t.checked_at NULLS FIRST,t.plan_id LIMIT 3`,[organizationId,enabledProviders,apollo?.recoverySequence??null])).rows;
   for(const row of rows){
    let result;
    try{result=await providers[row.provider].check(row);}
@@ -176,6 +177,7 @@ function create({q,pool,organizationId,transport,apollo,simulation}){
     }else if(result.replyId&&await outreach.stopForPilotReply(query,organizationId,row.plan_id))replyId=result.replyId;
     await query(`UPDATE staging_outreach_email_pilots SET provider_id=COALESCE(provider_id,$3),
      state=CASE WHEN $3::text IS NOT NULL THEN 'accepted' ELSE state END,reply_id=$4,
+     apollo_failure=CASE WHEN $3::text IS NOT NULL THEN NULL ELSE apollo_failure END,
      replied_at=CASE WHEN $4::text IS NOT NULL THEN now() ELSE NULL END,checked_at=now(),check_failed=false,
      delivery_event=COALESCE($5,delivery_event) WHERE organization_id=$1 AND plan_id=$2 AND reply_id IS NULL`,
     [organizationId,row.plan_id,result.providerId??null,replyId,result.event??null]);

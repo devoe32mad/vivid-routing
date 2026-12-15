@@ -11,10 +11,12 @@ function create(fetcher, env) {
  const {OUTREACH_APOLLO_PILOT_KEY: readKey, OUTREACH_APOLLO_PILOT_SEQUENCE_ID: sequenceId,
   OUTREACH_APOLLO_PILOT_CONTACT_ID: contactId, OUTREACH_APOLLO_PILOT_MESSAGE_ID: messageId,
   OUTREACH_APOLLO_PILOT_SEND_KEY: sendKey, OUTREACH_APOLLO_PILOT_EMAIL_ACCOUNT_ID: mailboxId,
-  OUTREACH_APOLLO_PILOT_SCHEDULE_ID: scheduleId} = env;
+  OUTREACH_APOLLO_PILOT_SCHEDULE_ID: scheduleId, OUTREACH_APOLLO_PILOT_RECOVER_SEQUENCE_ID: recoverSequenceId,
+  OUTREACH_APOLLO_PILOT_RECOVER_MESSAGE_ID: recoverMessageId} = env;
  if (!usableKey(readKey) || !isApolloId(contactId)) return null;
  const providerId = isApolloId(sequenceId) && isApolloId(messageId) ? `apollo:${messageId}` : null;
  const canSend = usableKey(sendKey) && isApolloId(mailboxId) && isApolloId(scheduleId);
+ const recoverySequence = isApolloId(recoverSequenceId) && isApolloId(recoverMessageId) ? recoverSequenceId : null;
  if (!providerId && !canSend) return null;
 
  async function call(path, key, options={}) {
@@ -36,7 +38,7 @@ function create(fetcher, env) {
  }
 
  return {
-  providerId, canSend, recipient,
+  providerId, canSend, recipient, recoverySequence,
   async prepare({planId,subject,text}) {
    if (!canSend) throw Error('Apollo sending is disabled in this sandbox.');
    const {contact} = await call(`contacts/${contactId}`,sendKey,{operation:'contact check'});
@@ -76,12 +78,13 @@ function create(fetcher, env) {
     throw Error('Apollo receipt is outside the configured test.');
    }
    const campaignId = testSequenceId || sequenceId;
+   const expectedId = recoverySequence && testSequenceId === recoverySequence ? recoverMessageId : testSequenceId ? null : messageId;
    const params = new URLSearchParams({'emailer_campaign_ids[]':campaignId,per_page:'10'});
    const data = await call('emailer_messages/search',readKey,{params});
    if (!Array.isArray(data.emailer_messages)) throw Error('Apollo did not return the test messages.');
    const matches = data.emailer_messages.filter(message => message?.emailer_campaign_id === campaignId &&
     message.contact_id === contactId && isApolloId(message.id) &&
-    (testSequenceId ? !receipt.provider_id || receipt.provider_id === `apollo:${message.id}` : message.id === messageId));
+    (!expectedId || message.id === expectedId) && (!receipt.provider_id || receipt.provider_id === `apollo:${message.id}`));
    const [message] = matches;
    if (testSequenceId && !data.emailer_messages.length) return {};
    if (matches.length !== 1 || (testSequenceId && data.emailer_messages.length !== 1) || typeof message.replied !== 'boolean') {
