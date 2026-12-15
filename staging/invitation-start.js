@@ -48,6 +48,7 @@ async function start(){
  const sendFetch=globalThis.fetch.bind(globalThis); // Retained only by the bounded test mail adapters.
  const mailPilotModule=require('./outreach-mail-pilot');
  const transport=require('./outreach-pilot-resend').create(sendFetch,process.env);
+ const apollo=require('./outreach-pilot-apollo').create(sendFetch,process.env);
  require('./guard').blockExternalServices();
  const root=path.resolve(__dirname,'..'),prepared=require('./prepare').prepare(root);
  const {Pool}=require('pg'),setupPool=new Pool({connectionString:process.env.DATABASE_URL,ssl:{rejectUnauthorized:false},max:2});
@@ -65,7 +66,7 @@ async function start(){
  native.invitationMail=create({q:(...args)=>native.exports.q(...args),fetch:sendFetch,apiKey:process.env.INVITATION_RESEND_KEY,from:process.env.INVITATION_FROM,origin,requestId:fixture.request,enabled:process.env.INVITATION_TEST_MODE==='manual'});
  native._compile(source,filename);
  const {app,pool,q}=native.exports;
- const mailPilot=mailPilotModule.create({q,pool,organizationId:fixture.org,transport});
+ const mailPilot=mailPilotModule.create({q,pool,organizationId:fixture.org,transport,apollo});
  let ready=false;
  app.get('/_staging/health',async(req,res)=>{try{await q('SELECT 1');res.status(ready?200:503).json({ready,environment:'native-invitation-test'});}catch{res.status(503).json({ready:false});}});
  mountReview(app,{q,fixture,origin:'http://127.0.0.1:'+Number(process.env.PORT||3000),password:process.env.STAGING_QA_PASSWORD,mode:process.env.INVITATION_TEST_MODE});
@@ -86,7 +87,7 @@ async function start(){
  }catch(error){console.error('Private follow-up simulation check failed:',error?.code||error?.name||'Error');}finally{processing=false;}};
  const timer=setInterval(runFollowUps,30000);timer.unref();
  let checkingReplies=false;
- const replyTimer=transport?setInterval(async()=>{
+ const replyTimer=transport||apollo?setInterval(async()=>{
   if(!ready||checkingReplies)return;
   checkingReplies=true;
   try{await mailPilot.poll();}

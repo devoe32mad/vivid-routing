@@ -89,7 +89,9 @@ async function optOutFromReceipt(q,provider,tokenHash){
 }
 async function stopForPilotReply(q,org,planId){
  const {p,a}=await locked(q,org,planId);
- if(a?.initial_simulated_at&&a.follow_up_due_at)await stop(q,p,a,null,"Test email reply detected");
+ if(!a?.initial_simulated_at||!a.follow_up_due_at||a.follow_up_simulated_at||a.stopped_at)return false;
+ await stop(q,p,a,null,"Test email reply detected");
+ return true;
 }
 async function eligibility(q,p){
  if(p.status!=="Reviewed"||!p.sales_opportunity_id||!p.recipient_email||!p.email_subject||!p.email_body)return "Plan needs review";

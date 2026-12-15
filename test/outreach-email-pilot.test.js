@@ -5,6 +5,7 @@ const {PGlite}=require('@electric-sql/pglite');
 const express=require('express');
 const mail=require('../staging/outreach-mail-pilot');
 const resend=require('../staging/outreach-pilot-resend');
+const apolloProvider=require('../staging/outreach-pilot-apollo');
 const {RECIPIENT}=require('../staging/invitation-mail');
 const approved={organizationId:1,canManage:true,actor:9};
 const settings={OUTREACH_EMAIL_PILOT_MODE:'manual',OUTREACH_EMAIL_PILOT_SEND_KEY:'re_test_sending',
@@ -51,6 +52,18 @@ async function fixture(t){
   receipt:async plan=>(await q('SELECT * FROM staging_outreach_email_pilots WHERE plan_id=$1',[plan])).rows[0]};
 }
 
+async function openPilotPage(t,pilot){
+ const app=express(),session={orgUser:{id:approved.actor,organization_id:1}};
+ app.use(express.urlencoded({extended:false}));
+ app.use((req,_res,next)=>{req.session=session;next();});
+ pilot.mount(app);
+ const server=await new Promise(resolve=>{const bound=app.listen(0,'127.0.0.1',()=>resolve(bound));});
+ t.after(()=>new Promise(resolve=>server.close(resolve)));
+ const origin='http://127.0.0.1:'+server.address().port+'/_staging/outreach/email-pilot';
+ const submit=values=>fetch(origin,{method:'POST',redirect:'manual',headers:{'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({plan_id:7,organization_id:1,...values})});
+ return {origin,session,submit};
+}
+
 test('a manually approved private email goes only to Mike and a matched human reply stops its sandbox follow-up',async t=>{
  const f=await fixture(t);
  const calls=[];
@@ -84,17 +97,10 @@ test('a manually approved private email goes only to Mike and a matched human re
  await assert.rejects(pilot.sendTest({...approved,organizationId:2},9),/administrator/);
  await assert.rejects(pilot.sendTest(approved,10),/synthetic plan/);
  assert.equal(calls.length,0);
- const app=express(),session={orgUser:{id:approved.actor,organization_id:1}};
- app.use(express.urlencoded({extended:false}));
- app.use((req,_res,next)=>{req.session=session;next();});
- pilot.mount(app);
- const server=await new Promise(resolve=>{const bound=app.listen(0,'127.0.0.1',()=>resolve(bound));});
- t.after(()=>new Promise(resolve=>server.close(resolve)));
- const origin='http://127.0.0.1:'+server.address().port+'/_staging/outreach/email-pilot';
+ const {origin,session,submit}=await openPilotPage(t,pilot);
  const view=await fetch(origin);
  assert.equal(view.status,200);
  assert.match(await view.text(),/Send one real test email to mike@vividspots.com/);
- const submit=values=>fetch(origin,{method:'POST',redirect:'manual',headers:{'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({plan_id:7,organization_id:1,...values})});
  assert.equal((await submit({confirm:'yes'})).status,403);
  assert.equal((await submit({csrf:session.workflowCsrf})).status,400);
  assert.equal(calls.length,0);
@@ -124,6 +130,60 @@ test('a manually approved private email goes only to Mike and a matched human re
  const count=calls.length;
  await pilot.poll();
  assert.equal(calls.length,count);
+});
+
+test('linking the existing Apollo message stops only the selected pending follow-up when Apollo records the reply',async t=>{
+ const f=await fixture(t);
+ const sequenceId='a'.repeat(24),contactId='b'.repeat(24),messageId='c'.repeat(24);
+ const settings={OUTREACH_APOLLO_PILOT_KEY:'test_read_only_key',OUTREACH_APOLLO_PILOT_SEQUENCE_ID:sequenceId,
+  OUTREACH_APOLLO_PILOT_CONTACT_ID:contactId,OUTREACH_APOLLO_PILOT_MESSAGE_ID:messageId};
+ let calls=0;
+ const testMessage={id:messageId,emailer_campaign_id:sequenceId,contact_id:contactId,status:'completed',replied:false};
+ let messages=[testMessage];
+ const apollo=apolloProvider.create(async (url,options)=>{
+  calls++;
+  const request=new URL(url);
+  assert.equal(request.origin,'https://api.apollo.io');
+  assert.equal(request.pathname,'/api/v1/emailer_messages/search');
+  assert.deepEqual(request.searchParams.getAll('emailer_campaign_ids[]'),[sequenceId]);
+  assert.equal(options.method,'GET');
+  assert.equal(options.headers['x-api-key'],settings.OUTREACH_APOLLO_PILOT_KEY);
+  assert.equal(options.redirect,'error');
+  assert.equal(request.href.includes(settings.OUTREACH_APOLLO_PILOT_KEY),false);
+  return json({emailer_messages:messages});
+ },settings);
+ assert.equal(apolloProvider.create(()=>assert.fail('must stay offline'),{}),null);
+ const pilot=mail.create({...f,organizationId:1,apollo});
+ const {origin,session,submit}=await openPilotPage(t,pilot);
+ assert.match(await (await fetch(origin)).text(),/Link existing Apollo test/);
+ assert.equal((await submit({provider:'apollo'})).status,403);
+ const link={provider:'apollo',csrf:session.workflowCsrf};
+ for(const plan_id of [9,10])assert.equal((await submit({...link,plan_id})).status,409);
+ assert.equal((await submit(link)).status,303);
+ assert.equal((await submit({...link,plan_id:8})).status,409);
+ assert.equal(calls,0,'Linking an existing Apollo message never sends an email');
+ await pilot.poll();
+ assert.ok((await f.outreach(7)).follow_up_due_at);
+ messages=[{...testMessage,contact_id:'d'.repeat(24),replied:true}];
+ await pilot.poll();
+ assert.equal((await f.receipt(7)).check_failed,true);
+ assert.ok((await f.outreach(7)).follow_up_due_at);
+ messages=[{...testMessage,replied:true,reply_class:'out_of_office'}];
+ await pilot.poll();
+ assert.equal((await f.receipt(7)).reply_id,null);
+ assert.ok((await f.outreach(7)).follow_up_due_at);
+ messages=[{...testMessage,replied:true}];
+ await pilot.poll();
+ assert.equal((await f.receipt(7)).reply_id,apollo.providerId);
+ assert.equal((await f.outreach(7)).follow_up_due_at,null);
+ assert.equal((await f.outreach(7)).stop_reason,'Test email reply detected');
+ assert.deepEqual((await f.q('SELECT sales_opportunity_id,comment FROM contract_activity')).rows,
+  [{sales_opportunity_id:44,comment:'Test email reply detected.'}]);
+ assert.ok((await f.outreach(8)).follow_up_due_at);
+ assert.ok((await f.outreach(9)).follow_up_due_at);
+ assert.match(await (await fetch(origin)).text(),/Reply matched\. Follow-up stopped\./);
+ await pilot.poll();
+ assert.equal(calls,4);
 });
 
 test('an unconfirmed email attempt stays visible and does not retry',async t=>{
