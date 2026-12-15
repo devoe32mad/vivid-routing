@@ -49,4 +49,4 @@ function mount(app,{q,pool,providers={}}){
  require('./campaign-routes').mount(app,{q,pool,token,checkToken,transaction,providers});
  require('./discovery-routes').mount(app,{q,pool,token,checkToken,transaction,providers});
 }
-module.exports={mount,transaction,token};
+module.exports={mount,transaction,token,checkToken};

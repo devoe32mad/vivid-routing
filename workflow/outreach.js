@@ -60,7 +60,7 @@ async function audit(q,p,actor,type,comment){
 async function stop(q,p,a,actor,reason){
  if(!a||a.stopped_at)return;
  await q("UPDATE organization_campaign_outreach SET stopped_at=now(),stop_reason=$3,follow_up_due_at=NULL,updated_at=now() WHERE organization_id=$1 AND plan_id=$2 AND stopped_at IS NULL",[p.organization_id,p.id,reason]);
- await audit(q,p,actor,"Campaign follow-up stopped",reason+"; no real email sent.");
+ await audit(q,p,actor,"Campaign follow-up stopped",reason+".");
 }
 async function recordOptOut(q,p,a,actor){
  const initial=await initialReceipt(q,p);
@@ -86,6 +86,10 @@ async function optOutFromReceipt(q,provider,tokenHash){
  if(!receipt)throw fail("This opt-out link is unavailable.",404);
  const {p,a}=await locked(q,receipt.organization_id,receipt.plan_id);
  await blockRecipient(q,p,a,receipt.recipient_email,null,true);
+}
+async function stopForPilotReply(q,org,planId){
+ const {p,a}=await locked(q,org,planId);
+ if(a?.initial_simulated_at&&a.follow_up_due_at)await stop(q,p,a,null,"Test email reply detected");
 }
 async function eligibility(q,p){
  if(p.status!=="Reviewed"||!p.sales_opportunity_id||!p.recipient_email||!p.email_subject||!p.email_body)return "Plan needs review";
@@ -229,4 +233,4 @@ async function runDue(q,pool,provider,now=new Date()){
  }
  return processed;
 }
-module.exports={defaults,canSimulate,preferences,get,receipts,showRecipientStatus,save,action,runDue,followUpCopy,optOutFromReceipt};
+module.exports={defaults,canSimulate,preferences,get,receipts,showRecipientStatus,save,action,runDue,followUpCopy,optOutFromReceipt,stopForPilotReply};

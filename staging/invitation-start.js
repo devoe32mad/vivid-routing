@@ -45,7 +45,9 @@ function mountReview(app,{q,fixture,origin,password,mode}){
 }
 async function start(){
  const origin=require('./invitation-guard').validate(process.env);
- const sendFetch=globalThis.fetch.bind(globalThis); // Capability retained only by the bounded mail adapter.
+ const sendFetch=globalThis.fetch.bind(globalThis); // Retained only by the bounded test mail adapters.
+ const mailPilotModule=require('./outreach-mail-pilot');
+ const transport=require('./outreach-pilot-resend').create(sendFetch,process.env);
  require('./guard').blockExternalServices();
  const root=path.resolve(__dirname,'..'),prepared=require('./prepare').prepare(root);
  const {Pool}=require('pg'),setupPool=new Pool({connectionString:process.env.DATABASE_URL,ssl:{rejectUnauthorized:false},max:2});
@@ -53,6 +55,7 @@ async function start(){
  try{
   await require('./start').bootstrap(setupPool,prepared);fixture=await require('./workflow-fixtures').seed(setupPool);
   await setupPool.query(SCHEMA);
+  await setupPool.query(mailPilotModule.SCHEMA);
   // Only an unapproved synthetic request may be prepared; boot never resets access.
   await setupPool.query("UPDATE organization_advertising_requests SET email=$1,contact_name='Mike — native setup test',created_advertiser_id=$2 WHERE id=$3 AND status='Pending' AND email='qa@staging.example.invalid'",[RECIPIENT,fixture.sponsorIds[1],fixture.request]);
  }finally{await setupPool.end();}
@@ -62,9 +65,11 @@ async function start(){
  native.invitationMail=create({q:(...args)=>native.exports.q(...args),fetch:sendFetch,apiKey:process.env.INVITATION_RESEND_KEY,from:process.env.INVITATION_FROM,origin,requestId:fixture.request,enabled:process.env.INVITATION_TEST_MODE==='manual'});
  native._compile(source,filename);
  const {app,pool,q}=native.exports;
+ const mailPilot=mailPilotModule.create({q,pool,organizationId:fixture.org,transport});
  let ready=false;
  app.get('/_staging/health',async(req,res)=>{try{await q('SELECT 1');res.status(ready?200:503).json({ready,environment:'native-invitation-test'});}catch{res.status(503).json({ready:false});}});
  mountReview(app,{q,fixture,origin:'http://127.0.0.1:'+Number(process.env.PORT||3000),password:process.env.STAGING_QA_PASSWORD,mode:process.env.INVITATION_TEST_MODE});
+ mailPilot.mount(app);
  require('./enterprise-review').mount(app,{q,fixture,origin:'http://127.0.0.1:'+Number(process.env.PORT||3000),password:process.env.STAGING_QA_PASSWORD});
  const server=await new Promise(resolve=>{const s=app.listen(Number(process.env.PORT||3000),'0.0.0.0',()=>resolve(s));});
  try{
@@ -80,7 +85,16 @@ async function start(){
   await outreach.runDue(q,pool,simulation);
  }catch(error){console.error('Private follow-up simulation check failed:',error?.code||error?.name||'Error');}finally{processing=false;}};
  const timer=setInterval(runFollowUps,30000);timer.unref();
- process.once('SIGTERM',()=>{clearInterval(timer);server.close(()=>pool.end().then(()=>process.exit(0)));});
+ let checkingReplies=false;
+ const replyTimer=transport?setInterval(async()=>{
+  if(!ready||checkingReplies)return;
+  checkingReplies=true;
+  try{await mailPilot.poll();}
+  catch(error){console.error('Private reply test failed:',error?.code||error?.name||'Error');}
+  finally{checkingReplies=false;}
+ },30000):null;
+ replyTimer?.unref();
+ process.once('SIGTERM',()=>{clearInterval(timer);clearInterval(replyTimer);server.close(()=>pool.end().then(()=>process.exit(0)));});
  console.log(JSON.stringify({format:'native-invitation-test-ready',request:fixture.request,mode:process.env.INVITATION_TEST_MODE,synthetic:true}));
 }
 if(require.main===module)start().catch(error=>{console.error('Private invitation startup failed:',error?.name||'Error',error?.code||'',String(error?.stack||'').split('\n').filter(line=>/^\s+at /.test(line)).slice(0,5).join('\n'));process.exitCode=1;});
