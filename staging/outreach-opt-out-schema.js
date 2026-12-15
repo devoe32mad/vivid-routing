@@ -10,16 +10,23 @@ const sql=`CREATE TABLE IF NOT EXISTS staging_campaign_outreach_opt_outs (
  PRIMARY KEY(organization_id,recipient_email),
  CHECK(recipient_email<>'' AND recipient_email=LOWER(BTRIM(recipient_email)))
 );`;
+const recipientSql=`ALTER TABLE staging_campaign_outreach_opt_outs ALTER COLUMN actor_id DROP NOT NULL;
+CREATE TABLE staging_campaign_outreach_opt_out_links (
+ receipt_id bigint PRIMARY KEY REFERENCES organization_campaign_outreach_receipts(id),
+ token_hash text NOT NULL UNIQUE CHECK(token_hash ~ '^[a-f0-9]{64}$')
+);`;
 
 async function apply(client){
- const checksum=createHash('sha256').update(sql).digest('hex');
- const previous=(await client.query('SELECT checksum FROM vivid_staging_schema_migrations WHERE id=$1',[version])).rows[0];
- if(previous){
-  if(previous.checksum!==checksum)throw Error('Outreach opt-out migration checksum changed.');
-  return;
+ for(const [id,statement] of [[version,sql],['008-native-outreach-opt-out-links',recipientSql]]){
+  const checksum=createHash('sha256').update(statement).digest('hex');
+  const previous=(await client.query('SELECT checksum FROM vivid_staging_schema_migrations WHERE id=$1',[id])).rows[0];
+  if(previous){
+   if(previous.checksum!==checksum)throw Error('Outreach opt-out migration checksum changed.');
+   continue;
+  }
+  await client.query(statement);
+  await client.query('INSERT INTO vivid_staging_schema_migrations(id,checksum) VALUES($1,$2)',[id,checksum]);
  }
- await client.query(sql);
- await client.query('INSERT INTO vivid_staging_schema_migrations(id,checksum) VALUES($1,$2)',[version,checksum]);
 }
 
 module.exports={apply};

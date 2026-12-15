@@ -16,7 +16,15 @@ function preferences(body,previous={},provider){
  return m;
 }
 async function get(q,org,plan){return (await q("SELECT * FROM organization_campaign_outreach WHERE organization_id=$1 AND plan_id=$2",[org,plan])).rows[0]||null;}
-async function receipts(q,org,plan){return (await q("SELECT kind,mode,simulated_at,recipient_email,subject,body FROM organization_campaign_outreach_receipts WHERE organization_id=$1 AND plan_id=$2 ORDER BY id",[org,plan])).rows;}
+async function receipts(q,org,plan,provider,canEdit){
+ const rows=(await q("SELECT kind,mode,simulated_at,recipient_email,subject,body FROM organization_campaign_outreach_receipts WHERE organization_id=$1 AND plan_id=$2 ORDER BY id",[org,plan])).rows;
+ return rows.map(row=>{
+  const link=provider?.optOut?.receiptLink(row.body);
+  if(!link)return row;
+  // A read-only workspace role can inspect receipts but cannot use the recipient's opt-out capability.
+  return canEdit?{...row,opt_out_link:link}:{...row,body:row.body.replace(link,"[Recipient unsubscribe link]")};
+ });
+}
 async function initialReceipt(q,p){
  return (await q("SELECT recipient_email,body FROM organization_campaign_outreach_receipts WHERE organization_id=$1 AND plan_id=$2 AND kind='initial'",[p.organization_id,p.id])).rows[0];
 }
@@ -47,7 +55,7 @@ async function locked(q,org,id){
 async function audit(q,p,actor,type,comment){
  if(!p.sales_opportunity_id)return;
  await q("INSERT INTO contract_activity(organization_id,advertiser_id,sales_opportunity_id,user_id,activity_type,comment) VALUES($1,$2,$3,$4,$5,$6)",
-  [p.organization_id,p.advertiser_id,p.sales_opportunity_id,actor??p.owner_user_id,type,comment]);
+  [p.organization_id,p.advertiser_id,p.sales_opportunity_id,actor===undefined?p.owner_user_id:actor,type,comment]);
 }
 async function stop(q,p,a,actor,reason){
  if(!a||a.stopped_at)return;
@@ -58,12 +66,26 @@ async function recordOptOut(q,p,a,actor){
  const initial=await initialReceipt(q,p);
  const recipient=initial?.recipient_email||p.recipient_email;
  if(!recipient||(!initial&&p.status!=="Reviewed"))throw fail("Save and review the recipient before recording an opt-out.",409);
+ await blockRecipient(q,p,a,recipient,actor,Boolean(initial));
+}
+async function blockRecipient(q,p,a,recipient,actor,hasOutreach){
  await lockRecipient(q,p.organization_id,recipient);
  const recorded=(await q(`INSERT INTO staging_campaign_outreach_opt_outs(organization_id,recipient_email,source_plan_id,actor_id)
  VALUES($1,LOWER(BTRIM($2)),$3,$4) ON CONFLICT(organization_id,recipient_email) DO NOTHING RETURNING recorded_at`,
  [p.organization_id,recipient,p.id,actor])).rows[0];
- if(recorded)await audit(q,p,actor,"Sponsor outreach opt-out","This email address is blocked from simulated outreach for this organization.");
- if(initial)await stop(q,p,a,actor,"Recipient opted out");
+ if(recorded)await audit(q,p,actor,"Sponsor outreach opt-out",actor===null
+  ?"Recipient used the link in a simulated email. Future outreach to this address is blocked for this organization."
+  :"Staff recorded an opt-out. Future outreach to this address is blocked for this organization.");
+ if(hasOutreach)await stop(q,p,a,actor,"Recipient opted out");
+}
+async function optOutFromReceipt(q,provider,tokenHash){
+ await assertSimulation(q,provider);
+ const receipt=(await q(`SELECT r.organization_id,r.plan_id,r.recipient_email FROM staging_campaign_outreach_opt_out_links l
+ JOIN organization_campaign_outreach_receipts r ON r.id=l.receipt_id
+ WHERE l.token_hash=$1 AND r.mode='simulation'`,[tokenHash])).rows[0];
+ if(!receipt)throw fail("This opt-out link is unavailable.",404);
+ const {p,a}=await locked(q,receipt.organization_id,receipt.plan_id);
+ await blockRecipient(q,p,a,receipt.recipient_email,null,true);
 }
 async function eligibility(q,p){
  if(p.status!=="Reviewed"||!p.sales_opportunity_id||!p.recipient_email||!p.email_subject||!p.email_body)return "Plan needs review";
@@ -135,10 +157,13 @@ async function deliver(q,p,a,provider,kind,actor,{skipOptedOut=false}={}){
   const links=String(initial?.body||'').split(/\r?\n/).filter(line=>/^https?:\/\/[^\s]+\/advertise\//.test(line));
   if(links.length)copy.body+='\n\nReview the sponsorship options we shared:\n'+links.join('\n');
  }
+ const optOut=provider.optOut?.issue();
+ if(optOut)copy.body+="\n\nStop receiving sponsorship outreach from this organization:\n"+optOut.url;
  const r=(await q(`INSERT INTO organization_campaign_outreach_receipts(organization_id,plan_id,kind,mode,plan_version,recipient_email,subject,body,actor_id)
- VALUES($1,$2,$3,'simulation',$4,$5,$6,$7,$8) ON CONFLICT(plan_id,kind) DO NOTHING RETURNING simulated_at`,
+ VALUES($1,$2,$3,'simulation',$4,$5,$6,$7,$8) ON CONFLICT(plan_id,kind) DO NOTHING RETURNING id,simulated_at`,
  [p.organization_id,p.id,kind,p.version,p.recipient_email,copy.subject,copy.body,actor??null])).rows[0];
  if(!r)return;
+ if(optOut)await q("INSERT INTO staging_campaign_outreach_opt_out_links(receipt_id,token_hash) VALUES($1,$2)",[r.id,optOut.hash]);
  if(kind==="initial"){
   await q("UPDATE organization_campaign_outreach SET initial_simulated_at=$3,updated_at=now() WHERE organization_id=$1 AND plan_id=$2",[p.organization_id,p.id,r.simulated_at]);
   // Keep advanced CRM stages and existing task ownership intact.
@@ -194,14 +219,14 @@ async function runDue(q,pool,provider,now=new Date()){
    if(!a||a.follow_up_simulated_at||a.stopped_at)return;
    const initial=await initialReceipt(query,p);
    if(initial&&await isOptedOut(query,p.organization_id,initial.recipient_email)){
-    await stop(query,p,a,null,"Recipient opted out");return;
+    await stop(query,p,a,undefined,"Recipient opted out");return;
    }
    if(!a.follow_up_due_at||new Date(a.follow_up_due_at)>now||a.follow_up_mode!=="automatic")return;
    if(p.status!=="Reviewed"){await schedule(query,p);return;}
-   return deliver(query,p,a,provider,"follow_up",null,{skipOptedOut:true});
+   return deliver(query,p,a,provider,"follow_up",undefined,{skipOptedOut:true});
   });
   if(simulated)processed++;
  }
  return processed;
 }
-module.exports={defaults,canSimulate,preferences,get,receipts,showRecipientStatus,save,action,runDue,followUpCopy};
+module.exports={defaults,canSimulate,preferences,get,receipts,showRecipientStatus,save,action,runDue,followUpCopy,optOutFromReceipt};

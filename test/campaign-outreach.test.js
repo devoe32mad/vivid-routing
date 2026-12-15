@@ -1,5 +1,5 @@
 'use strict';
-const test=require('node:test'),assert=require('node:assert/strict');
+const test=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm');
 const {PGlite}=require('@electric-sql/pglite'),express=require('express'),session=require('express-session');
 const {prepare}=require('../staging/prepare'),{bootstrap}=require('../staging/start'),{mount}=require('../workflow/routes');
 const outreach=require('../workflow/outreach'),campaign=require('../workflow/campaign-store');
@@ -9,7 +9,7 @@ test('manual and automatic outreach/follow-up are independent; CRM stays populat
  const old=process.env.STAGING_QA_PASSWORD;process.env.STAGING_QA_PASSWORD='outreach-synthetic-password-'.repeat(3);let server;
  try{
  await bootstrap(pool,prepare(require('node:path').resolve(__dirname,'..')));const f=await require('../staging/workflow-fixtures').seed(pool);
- const provider=require('../staging/discovery-provider').create(q);
+ const provider=require('../staging/discovery-provider').create(q,{baseUrl:'https://private.example.invalid'});
  const app=express();app.use(express.urlencoded({extended:false}));app.use(session({secret:'test-only',resave:false,saveUninitialized:false}));
  app.get('/fixture/:name',(req,res)=>{const n=req.params.name;req.session.orgUser={id:f.users[n],organization_id:n==='owner-b'?f.foreignOrg:f.org};res.send('ok');});
  mount(app,{q,pool,providers:provider});
@@ -125,6 +125,55 @@ test('manual and automatic outreach/follow-up are independent; CRM stays populat
  VALUES($1,$2,'Synthetic foreign placement',1000,'Per Year',1,'Years','Available',true) RETURNING id`,[f.foreignOrg,f.foreignLoc])).rows[0].id;
  const foreign=await reviewedPlan({org:f.foreignOrg,inventory:foreignPlacement,account:'owner-b'});
  assert.deepEqual(await deliveries(foreign.p.id),[{kind:'initial',mode:'simulation'}]);
+
+ // A recipient can opt out from either email using its own link and no staff session.
+ const selfEmail='recipient-opt-out@example.invalid';
+ const self=await reviewedPlan({recipient:selfEmail});
+ const sibling=await reviewedPlan({recipient:selfEmail.toUpperCase()});
+ const messages=await outreach.receipts(q,f.org,plans[0].p.id,provider.outreach,true);
+ assert.equal(messages.length,2);
+ assert.ok(messages.every(message=>message.opt_out_link&&message.body.endsWith(message.opt_out_link)));
+ assert.notEqual(messages[0].opt_out_link,messages[1].opt_out_link);
+ const readOnlyReceipt=await get(self.path,'reader-a');
+ assert.equal(readOnlyReceipt.status,200);
+ const readOnlyHistory=await readOnlyReceipt.text();
+ assert.match(readOnlyHistory,/\[Recipient unsubscribe link\]/);
+ assert.doesNotMatch(readOnlyHistory,/\/_staging\/outreach\/opt-out#/);
+ const selfHtml=await(await get(self.path)).text();
+ const link=new URL(selfHtml.match(/href="([^"]+)"[^>]*>Open recipient unsubscribe page<\/a>/)?.[1]);
+ const token=link.hash.slice(1);
+ assert.equal(link.origin,'https://private.example.invalid');
+ const page=await fetch(origin+link.pathname+link.hash);
+ const optOutPage=await page.text();
+ assert.equal(page.status,200,optOutPage);
+ assert.equal(page.headers.get('referrer-policy'),'no-referrer');
+ const input={value:''},button={disabled:true};
+ const script=optOutPage.match(/<script nonce="[^"]+">([\s\S]+?)<\/script>/)[1];
+ vm.runInNewContext(script,{location:{hash:link.hash},document:{querySelector:selector=>selector==='button'?button:input}});
+ assert.equal(input.value,token);
+ assert.equal(button.disabled,false);
+ assert.ok((await record(self.p.id)).follow_up_due_at,'opening the link leaves the schedule intact');
+ const confirm=body=>fetch(origin+link.pathname,{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams(body)});
+ assert.equal((await confirm({token})).status,400);
+ assert.equal((await confirm({token:'0'.repeat(64),confirm:'yes'})).status,404);
+ assert.ok((await record(self.p.id)).follow_up_due_at,'unconfirmed and invalid requests leave the schedule intact');
+ for(let attempt=0;attempt<2;attempt++){
+  const confirmed=await confirm({token,confirm:'yes'});
+  assert.equal(confirmed.status,200);
+  assert.match(await confirmed.text(),/You’re unsubscribed/);
+ }
+ assert.equal((await record(self.p.id)).follow_up_due_at,null);
+ assert.equal((await record(self.p.id)).stop_reason,'Recipient opted out');
+ assert.deepEqual((await q('SELECT actor_id,source_plan_id FROM staging_campaign_outreach_opt_outs WHERE organization_id=$1 AND recipient_email=$2',[f.org,selfEmail])).rows,[{actor_id:null,source_plan_id:self.p.id}]);
+ const audit=await q("SELECT user_id FROM contract_activity WHERE sales_opportunity_id=$1 AND activity_type='Sponsor outreach opt-out'",[self.p.sales_opportunity_id]);
+ assert.deepEqual(audit.rows,[{user_id:null}]);
+ assert.equal((await action(sibling,'test_due')).status,409);
+ assert.equal(await outreach.runDue(q,pool,provider.outreach,new Date()),0);
+ assert.equal((await record(sibling.p.id)).follow_up_due_at,null);
+ assert.deepEqual(await deliveries(sibling.p.id),[{kind:'initial',mode:'simulation'}]);
+ assert.deepEqual(await deliveries((await reviewedPlan({recipient:selfEmail})).p.id),[]);
+ const selfForeign=await reviewedPlan({org:f.foreignOrg,inventory:foreignPlacement,account:'owner-b',recipient:selfEmail});
+ assert.deepEqual(await deliveries(selfForeign.p.id),[{kind:'initial',mode:'simulation'}]);
 
  const follow=await(await get('/org-campaign-builder'+base+'&section=follow-ups')).text();assert.match(follow,/Synthetic automatic automatic/);
  if(require('../enterprise/campaign-builder').enabled())assert.match(follow,/Recipient opted out/);

@@ -59,6 +59,9 @@ test('native schema initializes synthetic records once and preserves them on res
     const oldStatements=prepared.statements.filter(sql=>!sql.includes('ADD COLUMN IF NOT EXISTS inventory_batch_key TEXT'));
     const oldHash=require('node:crypto').createHash('sha256').update(oldStatements.join('\n')).digest('hex');
     await db.query('ALTER TABLE organization_opportunities DROP COLUMN inventory_batch_key');
+    await db.query('DROP TABLE staging_campaign_outreach_opt_out_links');
+    await db.query('ALTER TABLE staging_campaign_outreach_opt_outs ALTER COLUMN actor_id SET NOT NULL');
+    await db.query("DELETE FROM vivid_staging_schema_migrations WHERE id='008-native-outreach-opt-out-links'");
     await db.query('UPDATE vivid_synthetic_staging SET schema_hash=$1 WHERE id=1',[oldHash]);
     await bootstrap(pool,prepared);
     await db.query('SELECT inventory_batch_key FROM organization_opportunities LIMIT 0');
@@ -66,7 +69,8 @@ test('native schema initializes synthetic records once and preserves them on res
     assert.equal((await require('../staging/recovery').inspect(client)).fixtureHash,changed.fixtureHash);
     assert.equal((await db.query('SELECT next_action FROM advertisers WHERE id=1')).rows[0].next_action,'Keep this saved work');
     assert.equal((await db.query('SELECT count(*)::int n FROM users')).rows[0].n,6);
-    assert.equal((await db.query('SELECT count(*)::int n FROM vivid_staging_schema_migrations')).rows[0].n,6);
+    assert.equal((await db.query('SELECT count(*)::int n FROM vivid_staging_schema_migrations')).rows[0].n,8);
+    assert.equal((await db.query('SELECT count(*)::int n FROM staging_campaign_outreach_opt_out_links')).rows[0].n,0);
   }finally{if(oldPassword===undefined)delete process.env.STAGING_QA_PASSWORD;else process.env.STAGING_QA_PASSWORD=oldPassword;await db.close();}
 });
 
