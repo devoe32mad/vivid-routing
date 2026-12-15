@@ -30,7 +30,7 @@ function dueField(p){
  return `<div data-manual-due ${automatic?'hidden':''}>${field('due_date','Manual follow-up due date',day(p.due_date)||day(base),'date',automatic?'disabled':'')}<p class="wf-muted">Prefilled from the interval. Change the date if you prefer to follow up manually on another day.</p></div><div data-auto-due ${automatic?'':'hidden'}><label>Follow-up due date (automatic)<input type="date" value="${day(p.follow_up_due_at)||day(base)}" readonly data-auto-date></label><p class="wf-muted" data-date-note>${p.initial_simulated_at?'Calculated from the initial outreach date.':'Estimated date if outreach starts today; the final date is calculated when initial outreach is recorded.'}</p></div>`;
 }
 function editor(s,d,i,a,p,csrf,canPrice,{error='',activity=[],saved=false,assistance='',outreachAvailable=false,apolloRecipient,deliveryReceipts=[]}={}){const existing=Boolean(p.id),readOnly=!s.canEdit;
- if(!p.initial_simulated_at&&d.marketplace&&p.email_body&&!p.email_body.includes('SPONSORSHIP OPTIONS\n')){
+ if(!p.initial_simulated_at&&d.marketplace&&p.email_body&&!/^SPONSORSHIP OPTIONS\r?$/m.test(p.email_body)){
   const opts=(p.placement_options||[]).map(x=>d.inventory.find(i=>i.id===x.inventory_id)).filter(Boolean);
   const items=[copy.placement(i,d.marketplace,p),...opts.map(x=>copy.placement(x,d.marketplace))];
   const oldPrice=p.quoted_price==null||p.quoted_price===''?'Pricing to be confirmed':money(p.quoted_price)+(p.pricing_unit?' '+p.pricing_unit:'');

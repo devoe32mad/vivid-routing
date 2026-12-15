@@ -101,11 +101,16 @@ test('three native placement alternatives, correct direct links, automatic date 
   // Explicitly removing all options and saving is a user's choice, not an invitation to refill.
   legacy=await post('/org-campaign-plans/'+legacyPlan.id+base,{...legacyBody,...hidden(legacyPage),additional_placement_2:'',additional_placement_3:''});assert.equal(legacy.status,303,await legacy.text());
   legacyPage=await(await get(legacyPath)).text();assert.deepEqual(selectedOptions(legacyPage),['','']);assert.doesNotMatch(legacyPage,/opportunities automatically selected/);
-  const res=await post(create,body);assert.equal(res.status,303,await res.text());
+  // Browsers submit textarea line breaks as CRLF. Older saves could also contain two generated sections.
+  const copiedBlock=elements.email_body.value.slice(elements.email_body.value.indexOf('SPONSORSHIP OPTIONS\n'));
+  const submittedEmail=(elements.email_body.value+'\n\n'+copiedBlock).replaceAll('\n','\r\n');
+  const res=await post(create,{...body,email_body:submittedEmail});assert.equal(res.status,303,await res.text());
   let p=(await q('SELECT * FROM organization_campaign_plans WHERE advertiser_id=$1',[a])).rows[0];
   const options=(await q('SELECT inventory_id FROM organization_campaign_placement_options WHERE plan_id=$1 ORDER BY position',[p.id])).rows;assert.deepEqual(options.map(x=>x.inventory_id),[mag,field]);
   const receipt=(await q("SELECT body FROM organization_campaign_outreach_receipts WHERE plan_id=$1 AND kind='initial'",[p.id])).rows[0].body;
-  for(const [loc,id] of [[f.loc,gym],[f.hiddenLoc,mag],[f.loc,field]])assert.ok(receipt.includes(market+'/location/'+loc+'/opportunity/'+id));
+  for(const [loc,id] of [[f.loc,gym],[f.hiddenLoc,mag],[f.loc,field]])assert.equal(receipt.split(market+'/location/'+loc+'/opportunity/'+id).length,2);
+  assert.equal(receipt.match(/^SPONSORSHIP OPTIONS$/gm)?.length,1);
+  assert.match(receipt,/Personal opening\.\n\nThank you, Mike\./);
   assert.ok(receipt.includes('VIEW ALL AVAILABLE SPONSORSHIP OPPORTUNITIES →\n'+market));assert.match(receipt,/eligible Vivid Performance features/);
   assert.match(receipt,/Schedule offers to switch automatically by time of day, day of the week, or event date/);
   assert.equal((await q('SELECT estimated_value FROM advertiser_sales_opportunities WHERE id=$1',[p.sales_opportunity_id])).rows[0].estimated_value,'1000.00');

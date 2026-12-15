@@ -33,7 +33,9 @@ test('manual and automatic outreach/follow-up are independent; CRM stays populat
    assert.equal(sequence.emailer_schedule_id,scheduleId);
    assert.equal(sequence.emailer_steps.length,1);
    assert.equal(sequence.emailer_steps[0].emailer_touches.length,1);
-   assert.match(sequence.emailer_steps[0].emailer_touches[0].emailer_template.body_html,/Synthetic test only\./);
+   const emailHtml=sequence.emailer_steps[0].emailer_touches[0].emailer_template.body_html;
+   assert.match(emailHtml,/Synthetic test only\./);
+   assert.ok(emailHtml.includes('<a href="https://private.example.invalid/advertise/test?one=1&amp;two=2">'));
    const id=(sequences.size+10).toString(16).repeat(24);
    sequences.set(id,{message:null});
    return json({emailer_campaign:{id,active:true}});
@@ -79,7 +81,7 @@ test('manual and automatic outreach/follow-up are independent; CRM stays populat
  await q('INSERT INTO organization_workflow_settings(organization_id,crm_enabled) VALUES($1,false)',[f.org]);
  const record=async id=>(await q('SELECT p.*,m.outreach_mode,m.follow_up_mode,m.follow_up_days,m.initial_simulated_at,m.follow_up_due_at,m.follow_up_simulated_at,m.stopped_at,m.stop_reason FROM organization_campaign_plans p JOIN organization_campaign_outreach m ON m.plan_id=p.id WHERE p.id=$1',[id])).rows[0];
  const deliveries=async id=>(await q('SELECT kind,mode FROM organization_campaign_outreach_receipts WHERE plan_id=$1 ORDER BY id',[id])).rows;
- const planValues=(html,a,mode,follow)=>({...hidden(html),owner_user_id:f.users['owner-a'],quoted_price:'1000.00',estimated_total:'1000.00',pricing_unit:'Per Year',term_length:1,term_unit:'Years',recipient_email:'sponsor-'+a+'@example.invalid',email_subject:'Synthetic reviewed placement',email_body:'Synthetic test only.',due_date:'',action:'review',confirm_review:'yes',outreach_mode:mode,follow_up_mode:follow,follow_up_days:'5'});
+ const planValues=(html,a,mode,follow)=>({...hidden(html),owner_user_id:f.users['owner-a'],quoted_price:'1000.00',estimated_total:'1000.00',pricing_unit:'Per Year',term_length:1,term_unit:'Years',recipient_email:'sponsor-'+a+'@example.invalid',email_subject:'Synthetic reviewed placement',email_body:'Synthetic test only.\n\n'+publicOrigin+'/advertise/test?one=1&two=2',due_date:'',action:'review',confirm_review:'yes',outreach_mode:mode,follow_up_mode:follow,follow_up_days:'5'});
  const plans=[];
  for(const [mode,follow] of [['review','manual'],['review','automatic'],['automatic','manual'],['automatic','automatic']]){
   const a=(await q("INSERT INTO advertisers(organization_id,name,account_owner_user_id) VALUES($1,$2,$3) RETURNING id",[f.org,'Synthetic '+mode+' '+follow,f.users['owner-a']])).rows[0].id;

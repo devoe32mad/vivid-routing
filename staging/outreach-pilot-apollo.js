@@ -7,6 +7,17 @@ const API = 'https://api.apollo.io/api/v1/';
 const isApolloId = value => typeof value === 'string' && /^[a-f0-9]{24}$/.test(value);
 const usableKey = key => typeof key === 'string' && key.length > 0 && !/\s/.test(key);
 
+function emailHtml(text){
+ const lines=text.split(/\r\n?|\n/).map(line=>{
+  const escaped=h(line);
+  if(!/^https?:\/\/[^\s<>"']+$/.test(line))return escaped;
+  let url;
+  try{url=new URL(line);}catch{return escaped;}
+  return url.username||url.password?escaped:`<a href="${h(url.href)}">${escaped}</a>`;
+ });
+ return `<div>${lines.join('<br>')}</div>`;
+}
+
 function create(fetcher, env) {
  const {OUTREACH_APOLLO_PILOT_KEY: readKey, OUTREACH_APOLLO_PILOT_SEQUENCE_ID: sequenceId,
   OUTREACH_APOLLO_PILOT_CONTACT_ID: contactId, OUTREACH_APOLLO_PILOT_MESSAGE_ID: messageId,
@@ -51,7 +62,7 @@ function create(fetcher, env) {
     max_emails_per_day:1,mark_finished_if_reply:true,mark_paused_if_ooo:true,
     emailer_steps:[{position:1,type:'auto_email',wait_time:0,wait_mode:'minute',emailer_touches:[{
      type:'new_thread',status:'approved',include_signature:false,
-     emailer_template:{subject,body_html:`<div>${h(text).replace(/\r?\n/g,'<br>')}</div>`}
+     emailer_template:{subject,body_html:emailHtml(text)}
     }]}]
    }});
    if (!isApolloId(campaign?.id) || campaign.active !== true) throw Error('Apollo did not create the test sequence.');
