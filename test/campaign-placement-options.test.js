@@ -6,8 +6,9 @@ const campaign=require('../workflow/campaign-store'),{day}=require('../workflow/
 const hidden=html=>Object.fromEntries([...html.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)"/g)].map(m=>[m[1],m[2]]));
 test('three native placement alternatives, correct direct links, automatic date preview and CRM follow-up',async()=>{
  const db=new PGlite(),q=(s,p)=>p?db.query(s,p):db.exec(s).then(a=>a.at(-1)),client={query:q,release(){}},pool={connect:async()=>client};
- const oldPassword=process.env.STAGING_QA_PASSWORD,oldBase=process.env.BASE_URL;
+ const oldPassword=process.env.STAGING_QA_PASSWORD,oldBase=process.env.BASE_URL,oldPortal=process.env.VIVID_ENTERPRISE_PORTAL;
  process.env.STAGING_QA_PASSWORD='placement-options-test-'.repeat(4);process.env.BASE_URL='https://private.example.invalid';
+ process.env.VIVID_ENTERPRISE_PORTAL='sandbox-replacement-v1';
  let server;
  try{
   await bootstrap(pool,prepare(require('node:path').resolve(__dirname,'..')));const f=await require('../staging/workflow-fixtures').seed(pool);
@@ -32,6 +33,38 @@ test('three native placement alternatives, correct direct links, automatic date 
   assert.match(html,/3 available opportunities automatically selected/);
   const initialEmail=html.match(/<textarea name="email_body"[^>]*>([\s\S]*?)<\/textarea>/)[1];
   for(const [loc,id] of [[f.loc,gym],[f.hiddenLoc,mag],[f.loc,field]])assert.ok(initialEmail.includes('https://private.example.invalid/advertise/synthetic-school-test/location/'+loc+'/opportunity/'+id),'linked in initial email without extra selections');
+
+  const findLink=(page,match)=>[...page.matchAll(/href="([^"]+)"/g)].map(m=>m[1].replaceAll('&amp;','&')).find(href=>match.test(href));
+  const selection={additional_placement_2:magKey,additional_placement_3:fieldKey};
+  const searchPath='/org-campaign-builder'+base+'&section=search&inventory_id='+gym;
+  const pickerPath='/org-campaign-builder'+base+'&section=inventory&program=location-'+f.loc+'&inventory_id='+gym;
+  const picker=await(await get(pickerPath)).text();
+  assert.match(picker,/Choose up to 3 placements/);
+  assert.deepEqual(selectedOptions(picker),[fieldKey,magKey]);
+  assert.match(picker,/Continue to Search sponsors/);
+  assert.equal((await get(searchPath+'&'+new URLSearchParams({...selection,additional_placement_3:foreignKey}))).status,409);
+  assert.equal((await get(searchPath+'&'+new URLSearchParams({...selection,additional_placement_3:magKey}))).status,400);
+  assert.equal((await get(searchPath+'&'+new URLSearchParams(selection),'manager-a')).status,409,'restricted locations stay out of the picker flow');
+  const sponsors=await(await get(searchPath+'&'+new URLSearchParams({...selection,search:'Synthetic options sponsor'}))).text();
+  for(const placement of ['Basketball Gym','Magazine','Football Fence'])assert.match(sponsors,new RegExp(placement));
+  const preparePath=findLink(sponsors,/\/org-campaign-builder\/new\?/);
+  assert.ok(preparePath);
+  const prepared=await(await get(preparePath)).text();
+  assert.deepEqual(selectedOptions(prepared),[magKey,fieldKey]);
+  assert.match(prepared,/3 opportunities selected in inventory/);
+  const primaryOnly=await(await get('/org-campaign-builder/new'+base+'&inventory_id='+gym+'&advertiser_id='+a+'&additional_placement_2=&additional_placement_3=')).text();
+  assert.deepEqual(selectedOptions(primaryOnly),['','']);
+
+  const discoveryPath=findLink(sponsors,/\/org-sponsor-discovery\?/);
+  const discovery=await(await get(discoveryPath)).text();
+  const discovered=await post('/org-sponsor-searches'+base,{...hidden(discovery),keywords:'Restaurants',search_location:'Naples, Florida',confirm_search:'yes'});
+  assert.equal(discovered.status,303,await discovered.text());
+  const results=await(await get(discovered.headers.get('location'))).text();
+  const candidatePath=findLink(results,/\/org-sponsor-candidates\/\d+\?/);
+  const candidate=await(await get(candidatePath)).text();
+  const enrolled=await post(candidatePath.split('?')[0]+'/enroll'+base,{...hidden(candidate),advertiser_id:'new',confirm_identity:'yes'});
+  assert.equal(enrolled.status,303,await enrolled.text());
+  assert.deepEqual(selectedOptions(await(await get(enrolled.headers.get('location'))).text()),[magKey,fieldKey]);
 
   // Execute the actual rendered editor script against its named inputs.
   const script=[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]).find(x=>x.includes('function refreshEmail'));
@@ -84,5 +117,6 @@ test('three native placement alternatives, correct direct links, automatic date 
   if(server)await new Promise(r=>server.close(r));await db.close();
   if(oldPassword===undefined)delete process.env.STAGING_QA_PASSWORD;else process.env.STAGING_QA_PASSWORD=oldPassword;
   if(oldBase===undefined)delete process.env.BASE_URL;else process.env.BASE_URL=oldBase;
+  if(oldPortal===undefined)delete process.env.VIVID_ENTERPRISE_PORTAL;else process.env.VIVID_ENTERPRISE_PORTAL=oldPortal;
  }
 });

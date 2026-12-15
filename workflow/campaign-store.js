@@ -22,6 +22,13 @@ async function canPrice(q,s,location){return s.canManage||(await q('SELECT 1 FRO
 function defaults(s,d,i,a){const assigned=d.model.roots.find(r=>r.kind==='opportunity'&&r.id===i.id),rep=d.model.reps.find(r=>r.id===assigned?.rep_id);const owner=a.account_owner_user_id||rep?.user_id||s.actor;const p={owner_user_id:owner,quoted_price:i.price,pricing_unit:i.pricing_unit||'',term_length:i.suggested_term_length,term_unit:i.suggested_term_unit||'',recipient_email:a.contact_email||'',due_date:'',status:'Draft',version:0};return {...p,estimated_total:estimate(p.quoted_price,p.pricing_unit,p.term_length,p.term_unit),...email(s,i,a,p,d.marketplace)};}
 function email(s,i,a,p,market=''){return copy.draft(s,a,[copy.placement(i,market,p)],market);}
 const optionKey=i=>i.id+':'+fingerprint(i);
+const optionFields=['additional_placement_2','additional_placement_3'];
+function selectionParams(input){
+ return Object.fromEntries(optionFields.filter(k=>Object.hasOwn(input,k)).map(k=>[k,input[k]]));
+}
+function selectedInventory(d,i,input){
+ return optionValues(input,null,d,i);
+}
 // Prefer complete published terms and distinct advertising opportunities rather than
 // multiple copies from one inventory batch. Never infer sponsor fit from missing facts.
 const identity=i=>JSON.stringify([i.space_id,i.program_id||null,String(i.title||'').trim().toLowerCase()]);
@@ -54,7 +61,7 @@ async function suggestedOptions(q,s,d,i,p){
 
 function optionValues(body,existing,d,i){
  const prior=existing?.placement_options||[];
- const provided=['additional_placement_2','additional_placement_3'].some(k=>Object.hasOwn(body,k));
+ const provided=optionFields.some(k=>Object.hasOwn(body,k));
  if(!provided&&prior.length===0)return [];
  const result=[],seen=new Set([i.id]);
  for(const pos of [2,3]){
@@ -72,6 +79,15 @@ function optionValues(body,existing,d,i){
  }
  if(existing?.initial_simulated_at&&JSON.stringify(prior.map(x=>[x.position,x.inventory_id]))!==JSON.stringify(result.map(x=>[x.position,x.inventory_id])))throw fail('Initial outreach was already recorded. Keep the original options for its follow-up.',409);
  return result;
+}
+function withInventorySelection(d,i,p,input){
+ const fields=selectionParams(input);
+ if(!Object.keys(fields).length||p.initial_simulated_at||p.stopped_at)return p;
+ const selected=selectedInventory(d,i,fields);
+ const prior=p.placement_options||[];
+ const choices=xs=>xs.map(x=>[x.position,x.inventory_id]);
+ if(p.placement_options_confirmed&&JSON.stringify(choices(prior))===JSON.stringify(choices(selected)))return p;
+ return {...p,placement_options:selected,placement_options_confirmed:true,options_auto_filled:true,options_selected_in_inventory:true};
 }
 function text(v,max,label){const t=String(v??'').trim();if(t.length>max||t.includes('\u0000'))throw fail(`Check ${label}.`,400);return t;}
 function values(body){const raw=text(body.quoted_price,20,'the price');if(raw!==''&&!/^\d{1,10}(?:\.\d{1,2})?$/.test(raw))throw fail('Enter a valid price of zero or more, with at most two decimal places.',400);const price=raw===''?null:(BigInt(raw.split('.')[0])*100n+BigInt((raw.split('.')[1]||'').padEnd(2,'0'))).toString();const n=price===null?null:BigInt(price);const quoted_price=n===null?null:(n/100n).toString()+'.'+(n%100n).toString().padStart(2,'0');const term=String(body.term_length??'');if(term!==''&&(!/^\d+$/.test(term)||Number(term)<1||Number(term)>1200))throw fail('Enter a term between 1 and 1200.',400);const due_date=String(body.follow_up_mode==='automatic'?'':body.due_date||'');if(!validDate(due_date))throw fail('Enter a valid follow-up date.',400);const recipient_email=text(body.recipient_email,254,'the recipient email');if(recipient_email&&!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(recipient_email))throw fail('Enter a valid recipient email.',400);const email_subject=text(body.email_subject,200,'the subject');if(/[\r\n]/.test(email_subject))throw fail('The subject must be one line.',400);const p={owner_user_id:id(body.owner_user_id),quoted_price,pricing_unit:text(body.pricing_unit,60,'the billing unit'),term_length:term===''?null:Number(term),term_unit:text(body.term_unit,40,'the term unit'),recipient_email,email_subject,email_body:text(body.email_body,12000,'the email draft'),due_date:due_date||null,status:body.action==='review'?'Reviewed':'Draft'};if(!['draft','review'].includes(body.action))throw fail('Choose Save draft or Save reviewed draft.',400);const computed=estimate(p.quoted_price,p.pricing_unit,p.term_length,p.term_unit);
@@ -130,4 +146,4 @@ async function save(q,s,d,body,existing){
  await q('INSERT INTO organization_campaign_plan_activity(organization_id,plan_id,version,actor_id,action,snapshot) VALUES($1,$2,$3,$4,$5,$6::jsonb)',[s.organizationId,row.id,row.version,s.actor,p.status,JSON.stringify(row)]);
  return row;
 }
-module.exports={load,selections,defaults,email,snapshot,fingerprint,available,values,save,canPrice,optionKey,alternativeInventory,suggestedOptions};
+module.exports={load,selections,defaults,email,snapshot,fingerprint,available,values,save,canPrice,optionKey,alternativeInventory,suggestedOptions,selectionParams,selectedInventory,withInventorySelection};

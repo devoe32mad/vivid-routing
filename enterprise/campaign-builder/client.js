@@ -4,6 +4,15 @@
  function filterInventory(){const q=(document.getElementById('school-inventory-query')?.value||'').trim().toLowerCase(),category=document.getElementById('school-inventory-category')?.value||'All';let count=0;for(const card of document.querySelectorAll('[data-program]')){card.hidden=!card.dataset.search.includes(q)||(category!=='All'&&card.dataset.category!==category);if(!card.hidden)count++;}const empty=document.getElementById('school-inventory-empty');if(empty)empty.hidden=count>0;}
  for(const id of ['school-inventory-query','school-inventory-category'])document.getElementById(id)?.addEventListener('input',filterInventory);
  if(document.getElementById('school-inventory-query'))filterInventory();
+ const placementSelects=[...document.querySelectorAll('[data-inventory-placements] select')];
+ function syncPlacements(){
+  for(const select of placementSelects){
+   const other=placementSelects.find(field=>field!==select);
+   for(const option of select.options)option.disabled=Boolean(option.value&&option.value===other?.value&&option.value!==select.value);
+  }
+ }
+ for(const select of placementSelects)select.addEventListener('change',syncPlacements);
+ syncPlacements();
  function selectPlanTab(key){if(!['match','outreach','onboarding'].includes(key))return;for(const panel of document.querySelectorAll('[data-plan-panel]'))panel.hidden=panel.dataset.planPanel!==key;for(const button of document.querySelectorAll('.sponsor-plan-steps [data-plan-tab]')){button.classList.toggle('active',button.dataset.planTab===key);if(button.dataset.planTab===key)button.setAttribute('aria-current','step');else button.removeAttribute('aria-current');}history.replaceState(null,'','#'+key);}
  for(const button of document.querySelectorAll('[data-plan-tab]'))button.addEventListener('click',()=>selectPlanTab(button.dataset.planTab));
  if(document.querySelector('[role=alert]'))selectPlanTab('outreach');else if(document.querySelector('[data-plan-panel]'))selectPlanTab(location.hash.slice(1)||'outreach');

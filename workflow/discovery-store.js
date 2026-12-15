@@ -19,6 +19,7 @@ async function finishSearch(q,s,d,run,rows){const i=inventory(d,run.inventory_id
 async function enroll(q,s,d,candidateId,body){
  if(!s.canEdit)throw fail('Your account has read-only access.');
  const c=(await q('SELECT * FROM organization_sponsor_candidates WHERE id=$1 AND organization_id=$2 AND location_id=ANY($3::int[]) FOR UPDATE',[id(candidateId),s.organizationId,s.locationIds])).rows[0];if(!c)throw fail('Prospect not found.',404);const i=inventory(d,c.inventory_id);editable(s,i);if(i.space_id!==c.location_id)throw fail('This placement moved. Review the prospect again.',409);
+ campaign.selectedInventory(d,i,body);
  if(c.plan_id){const p=d.plans.find(x=>x.id===c.plan_id);if(!p)throw fail('Linked plan is outside your permitted records.',404);return p;}
  if(String(c.version)!==String(body.version))throw fail('Prospect changed. Reload before saving.',409);
  if(body.confirm_identity!=='yes')throw fail('Review the company identity and any existing sponsor record before continuing.',400);
@@ -28,7 +29,7 @@ async function enroll(q,s,d,candidateId,body){
  }else{a=d.advertisers.find(x=>x.id===id(body.advertiser_id));if(!a)throw fail('Sponsor not found in your permitted records.',404);}
  await q('UPDATE organization_sponsor_candidates SET advertiser_id=$1,reviewed_by=$2,reviewed_at=now(),version=version+1 WHERE id=$3',[a.id,s.actor,c.id]);
  d=await campaign.load(q,s);const existing=d.plans.find(p=>p.inventory_id===i.id&&p.advertiser_id===a.id);let p=existing;
- if(!p){const defaults=campaign.defaults(s,d,i,a);p=await campaign.save(q,s,d,{...defaults,action:'draft',version:'0',inventory_id:i.id,advertiser_id:a.id,inventory_version:campaign.fingerprint(i)},null);}
+ if(!p){const defaults=campaign.defaults(s,d,i,a);p=await campaign.save(q,s,d,{...defaults,action:'draft',version:'0',inventory_id:i.id,advertiser_id:a.id,inventory_version:campaign.fingerprint(i),...campaign.selectionParams(body)},null);}
  await q('UPDATE organization_sponsor_candidates SET plan_id=$1 WHERE id=$2',[p.id,c.id]);return p;
 }
 function inputs(s,d,p){const {i,a}=campaign.selections(d,p.inventory_id,p.advertiser_id);return {organization:s.organizationName,placement:campaign.snapshot(i),additional_placements:(p.placement_options||[]).map(x=>x.inventory_snapshot),sponsor:{id:a.id,name:a.name,website:a.website||'',contact_name:a.contact_name||''},quote:{price:p.quoted_price,billing_unit:p.pricing_unit,term_length:p.term_length,term_unit:p.term_unit,estimated_total:p.estimated_total},current_draft:{subject:p.email_subject,body:p.email_body},version:p.version};}
