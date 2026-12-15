@@ -310,6 +310,11 @@ test('manual and automatic outreach/follow-up are independent; CRM stays populat
  assert.equal((await binding(recoveryTest)).provider_id,null);
  assert.ok((await record(recoveryTest.p.id)).follow_up_due_at);
  recoveredSequence.message.id=recoveredMessageId;
+ delete recoveredSequence.message.replied;
+ await pilot.poll();
+ assert.equal((await binding(recoveryTest)).provider_id,`apollo:${recoveredMessageId}`);
+ assert.ok((await record(recoveryTest.p.id)).follow_up_due_at);
+ recoveredSequence.message.replied=true;
  await pilot.poll();
  assert.equal((await binding(recoveryTest)).provider_id,`apollo:${recoveredMessageId}`);
  assert.equal((await binding(recoveryTest)).apollo_failure,null);

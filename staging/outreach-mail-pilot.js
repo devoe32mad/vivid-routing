@@ -165,8 +165,9 @@ function create({q,pool,organizationId,transport,apollo,simulation}){
   for(const row of rows){
    let result;
    try{result=await providers[row.provider].check(row);}
-   catch{
-    await q('UPDATE staging_outreach_email_pilots SET checked_at=now(),check_failed=true WHERE organization_id=$1 AND plan_id=$2 AND reply_id IS NULL',[organizationId,row.plan_id]);
+   catch(error){
+    await q(`UPDATE staging_outreach_email_pilots SET checked_at=now(),check_failed=true,apollo_failure=COALESCE($3,apollo_failure)
+     WHERE organization_id=$1 AND plan_id=$2 AND reply_id IS NULL`,[organizationId,row.plan_id,error.apolloFailure??null]);
     continue;
    }
    await transaction(pool,async query=>{

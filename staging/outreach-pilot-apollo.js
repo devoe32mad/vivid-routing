@@ -29,8 +29,8 @@ function create(fetcher, env) {
    body:payload ? JSON.stringify(payload) : undefined, redirect:'error',signal:AbortSignal.timeout(10000)});
   if (!response.ok) {
    const details=await response.json().catch(()=>null);
-   const code=details?.error_code??details?.code;
-   const safeCode=typeof code==='string'&&/^[a-z][a-z0-9_]{2,63}$/i.test(code)?` (${code})`:'';
+   const code=details?.error_details?.code??details?.error_code??details?.code;
+   const safeCode=typeof code==='string'&&/^[a-z][a-z0-9_.]{2,63}$/i.test(code)?` (${code})`:'';
    throw Object.assign(Error('Apollo test request failed.'), {status:response.status,
     apolloFailure:`Apollo ${operation} returned HTTP ${response.status}${safeCode}.`});
   }
@@ -87,12 +87,14 @@ function create(fetcher, env) {
     (!expectedId || message.id === expectedId) && (!receipt.provider_id || receipt.provider_id === `apollo:${message.id}`));
    const [message] = matches;
    if (testSequenceId && !data.emailer_messages.length) return {};
-   if (matches.length !== 1 || (testSequenceId && data.emailer_messages.length !== 1) || typeof message.replied !== 'boolean') {
-    throw Error('Apollo did not return the configured test message and its reply status.');
+   if (matches.length !== 1 || (testSequenceId && data.emailer_messages.length !== 1)) {
+    throw Object.assign(Error('Apollo did not return the configured test message.'),{
+     apolloFailure:'Apollo returned a different message from the configured test.'
+    });
    }
    const sent = ['completed', 'delivered', 'sent'].includes(message.status);
    const replyType = message.emailer_message_reply_class ?? message.reply_class;
-   const matched = sent && message.replied && replyType !== 'out_of_office';
+   const matched = sent && message.replied === true && replyType !== 'out_of_office';
    const optedOut = sent && (message.unsubscribe === true || message.unsubscribed === true || replyType === 'unsubscribe');
    const matchedId = `apollo:${message.id}`;
    return {event:sent?'sent':null,providerId:matchedId,replyId:matched||optedOut?matchedId:null,optedOut};
