@@ -93,6 +93,16 @@ async function stopForPilotReply(q,org,planId){
  await stop(q,p,a,null,"Test email reply detected");
  return true;
 }
+async function assertPilotRecipients(q,p,recipient){
+ for(const email of [...new Set([p.recipient_email,recipient])].sort()){
+  await lockRecipient(q,p.organization_id,email);
+  if(await isOptedOut(q,p.organization_id,email))throw fail("The test recipient has opted out.",409);
+ }
+}
+async function optOutForPilot(q,org,planId,recipient){
+ const {p,a}=await locked(q,org,planId);
+ await blockRecipient(q,p,a,recipient,null,Boolean(a?.initial_simulated_at));
+}
 async function eligibility(q,p){
  if(p.status!=="Reviewed"||!p.sales_opportunity_id||!p.recipient_email||!p.email_subject||!p.email_body)return "Plan needs review";
  const i=(await q("SELECT oo.*,s.name AS location_name FROM organization_opportunities oo JOIN spaces s ON s.id=oo.space_id AND s.organization_id=oo.organization_id AND NOT COALESCE(s.is_archived,false) WHERE oo.id=$1 AND oo.organization_id=$2 AND oo.space_id=$3",[p.inventory_id,p.organization_id,p.location_id])).rows[0];
@@ -209,7 +219,7 @@ async function action(q,s,p,body,provider){
  default: throw fail("Unknown outreach action.",400);
  }
 }
-async function runDue(q,pool,provider,now=new Date()){
+async function runDue(q,pool,provider,now=new Date(),canFollowUp){
  await assertSimulation(q,provider);
  const rows=(await q(`SELECT m.organization_id,m.plan_id FROM organization_campaign_outreach m
  JOIN organization_campaign_outreach_receipts r ON r.plan_id=m.plan_id AND r.organization_id=m.organization_id AND r.kind='initial'
@@ -229,10 +239,11 @@ async function runDue(q,pool,provider,now=new Date()){
    }
    if(!a.follow_up_due_at||new Date(a.follow_up_due_at)>now||a.follow_up_mode!=="automatic")return;
    if(p.status!=="Reviewed"){await schedule(query,p);return;}
+   if(canFollowUp&&!(await canFollowUp(query,p)))return;
    return deliver(query,p,a,provider,"follow_up",undefined,{skipOptedOut:true});
   });
   if(simulated)processed++;
  }
  return processed;
 }
-module.exports={defaults,canSimulate,preferences,get,receipts,showRecipientStatus,save,action,runDue,followUpCopy,optOutFromReceipt,stopForPilotReply};
+module.exports={defaults,canSimulate,preferences,get,receipts,showRecipientStatus,save,action,runDue,followUpCopy,optOutFromReceipt,stopForPilotReply,assertPilotRecipients,optOutForPilot};

@@ -3,6 +3,7 @@ const test=require('node:test'),assert=require('node:assert/strict'),vm=require(
 const {PGlite}=require('@electric-sql/pglite'),express=require('express'),session=require('express-session');
 const {prepare}=require('../staging/prepare'),{bootstrap}=require('../staging/start'),{mount}=require('../workflow/routes');
 const outreach=require('../workflow/outreach'),campaign=require('../workflow/campaign-store');
+const apolloProvider=require('../staging/outreach-pilot-apollo'),mailPilot=require('../staging/outreach-mail-pilot');
 const hidden=html=>Object.fromEntries([...html.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)"/g)].map(m=>[m[1],m[2]]));
 test('manual and automatic outreach/follow-up are independent; CRM stays populated and simulated delivery is idempotent',async()=>{
  const db=new PGlite(),q=(s,p)=>p?db.query(s,p):db.exec(s).then(a=>a.at(-1)),client={query:q,release(){}},pool={connect:async()=>client};
@@ -11,6 +12,50 @@ test('manual and automatic outreach/follow-up are independent; CRM stays populat
  await bootstrap(pool,prepare(require('node:path').resolve(__dirname,'..')));const f=await require('../staging/workflow-fixtures').seed(pool);
  const publicOrigin='https://private.example.invalid';
  const provider=require('../staging/discovery-provider').create(q,{baseUrl:publicOrigin});
+ await q(mailPilot.SCHEMA);
+ const contactId='1'.repeat(24),mailboxId='2'.repeat(24),scheduleId='3'.repeat(24);
+ const testEmail='michaelandrewdevoe@gmail.com',sequences=new Map();
+ let enrollments=0;
+ const json=data=>new Response(JSON.stringify(data));
+ const apollo=apolloProvider.create(async(address,options)=>{
+  const url=new URL(address);
+  assert.equal(url.origin,'https://api.apollo.io');
+  if(url.pathname===`/api/v1/contacts/${contactId}`){
+   assert.equal(options.method,'GET');
+   return json({contact:{id:contactId,email:testEmail}});
+  }
+  if(url.pathname==='/api/v1/sequences'){
+   assert.equal(options.headers['x-api-key'],'test_send_key');
+   assert.equal(options.method,'POST');
+   const sequence=JSON.parse(options.body);
+   assert.equal(sequence.active,true);
+   assert.equal(sequence.emailer_schedule_id,scheduleId);
+   assert.equal(sequence.emailer_steps.length,1);
+   assert.equal(sequence.emailer_steps[0].emailer_touches.length,1);
+   assert.match(sequence.emailer_steps[0].emailer_touches[0].emailer_template.body_html,/Synthetic test only\./);
+   const id=(sequences.size+10).toString(16).repeat(24);
+   sequences.set(id,{message:null});
+   return json({emailer_campaign:{id,active:true}});
+  }
+  if(url.pathname.endsWith('/add_contact_ids')){
+   assert.equal(options.method,'POST');
+   assert.deepEqual(url.searchParams.getAll('contact_ids[]'),[contactId]);
+   assert.equal(url.searchParams.get('send_email_from_email_account_id'),mailboxId);
+   const sequenceId=url.searchParams.get('emailer_campaign_id');
+   assert.ok(sequences.has(sequenceId));
+   const messageId=(++enrollments).toString(16).padStart(24,'0');
+   const sequence=sequences.get(sequenceId);
+   sequence.message={id:messageId,contact_id:contactId,emailer_campaign_id:sequenceId,status:'scheduled',replied:false};
+   if(enrollments===1)throw Error('Provider accepted enrollment before the response was lost.');
+   return json({contacts:[{id:contactId}]});
+  }
+  assert.equal(options.method,'GET');
+  assert.equal(options.headers['x-api-key'],'test_read_key');
+  assert.equal(url.pathname,'/api/v1/emailer_messages/search');
+  const message=sequences.get(url.searchParams.get('emailer_campaign_ids[]')).message;
+  return json({emailer_messages:message?[message]:[]});
+ },{OUTREACH_APOLLO_PILOT_KEY:'test_read_key',OUTREACH_APOLLO_PILOT_SEND_KEY:'test_send_key',
+  OUTREACH_APOLLO_PILOT_CONTACT_ID:contactId,OUTREACH_APOLLO_PILOT_EMAIL_ACCOUNT_ID:mailboxId,OUTREACH_APOLLO_PILOT_SCHEDULE_ID:scheduleId});
  const app=express();app.use(express.urlencoded({extended:false}));app.use(session({secret:'test-only',resave:false,saveUninitialized:false}));
  app.use('/_staging/outreach/opt-out',(req,res,next)=>{
   if(req.method==='POST'&&req.get('origin')!==publicOrigin)return res.sendStatus(403);
@@ -18,6 +63,8 @@ test('manual and automatic outreach/follow-up are independent; CRM stays populat
  });
  app.get('/fixture/:name',(req,res)=>{const n=req.params.name;req.session.orgUser={id:f.users[n],organization_id:n==='owner-b'?f.foreignOrg:f.org};res.send('ok');});
  mount(app,{q,pool,providers:provider});
+ const pilot=mailPilot.create({q,pool,organizationId:f.org,apollo,simulation:provider.outreach});
+ pilot.mount(app);
  server=await new Promise(r=>{const s=app.listen(0,'127.0.0.1',()=>r(s));});const origin='http://127.0.0.1:'+server.address().port,cookies={};
  for(const n of ['owner-a','owner-b','reader-a']){const r=await fetch(origin+'/fixture/'+n);await r.text();cookies[n]=r.headers.getSetCookie().map(c=>c.split(';')[0]).join('; ');}
  const get=async(path,n='owner-a')=>fetch(origin+path,{headers:{cookie:cookies[n]},redirect:'manual'});
@@ -185,7 +232,62 @@ test('manual and automatic outreach/follow-up are independent; CRM stays populat
  if(require('../enterprise/campaign-builder').enabled())assert.match(follow,/Recipient opted out/);
  const pref=await(await get('/org-workflow-settings'+base)).text();assert.equal((await post('/org-workflow-settings'+base,{...hidden(pref),crm_enabled:'true'})).status,303);
  const visible=await(await get('/org-sponsors'+base)).text();assert.match(visible,/Sales stages/);
- // No live transport or sales transaction is invoked.
+ // The private sender binds the provider message to the reviewed plan, including recovery after an ambiguous enrollment.
+ const pilotPath='/_staging/outreach/email-pilot'+base;
+ const apolloTest=async(name)=>reviewedPlan({recipient:`${name}@example.invalid`,mode:'review'});
+ const sendApollo=async(item,confirm='yes')=>{
+  const form=await (await get(pilotPath)).text();
+  return post(pilotPath,{...hidden(form),plan_id:item.p.id,version:item.p.version,provider:'apollo-send',confirm});
+ };
+ const binding=async item=>(await q('SELECT * FROM staging_outreach_email_pilots WHERE plan_id=$1',[item.p.id])).rows[0];
+ const replyTest=await apolloTest('apollo-reply');
+ app.locals.apolloOutreachRecipient=apollo.recipient;
+ assert.match(await (await get(replyTest.path)).text(),/Send reviewed Apollo test/);
+ assert.doesNotMatch(await (await get(replyTest.path,'reader-a')).text(),/Send reviewed Apollo test/);
+ assert.equal((await sendApollo(replyTest,'')).status,400);
+ assert.equal(sequences.size,0);
+ assert.equal((await sendApollo(replyTest)).status,303);
+ assert.doesNotMatch(await (await get(replyTest.path)).text(),/Send reviewed Apollo test/);
+ assert.equal((await sendApollo(replyTest)).status,409);
+ assert.equal(enrollments,1);
+ let replyBinding=await binding(replyTest);
+ assert.equal(replyBinding.state,'uncertain');
+ assert.equal(replyBinding.provider_id,null);
+ assert.ok((await record(replyTest.p.id)).follow_up_due_at);
+ await pilot.poll();
+ replyBinding=await binding(replyTest);
+ const replyMessage=sequences.get(replyBinding.apollo_sequence_id).message;
+ assert.equal(replyBinding.provider_id,`apollo:${replyMessage.id}`);
+ assert.equal(replyBinding.state,'accepted');
+ Object.assign(replyMessage,{status:'completed',replied:true});
+ await pilot.poll();
+ assert.equal((await record(replyTest.p.id)).stop_reason,'Test email reply detected');
+ assert.deepEqual(await deliveries(replyTest.p.id),[{kind:'initial',mode:'simulation'}]);
+
+ const noReplyTest=await apolloTest('apollo-no-reply');
+ assert.equal((await sendApollo(noReplyTest)).status,303);
+ const noReplyMessage=sequences.get((await binding(noReplyTest)).apollo_sequence_id).message;
+ await q("UPDATE organization_campaign_outreach SET follow_up_due_at=clock_timestamp()-interval '1 second' WHERE plan_id=$1",[noReplyTest.p.id]);
+ for(let pass=0;pass<2;pass++)await outreach.runDue(q,pool,provider.outreach,new Date(),pilot.canFollowUp);
+ assert.deepEqual(await deliveries(noReplyTest.p.id),[{kind:'initial',mode:'simulation'}]);
+ noReplyMessage.status='completed';
+ await pilot.poll();
+ for(let pass=0;pass<2;pass++)await outreach.runDue(q,pool,provider.outreach,new Date(),pilot.canFollowUp);
+ assert.deepEqual(await deliveries(noReplyTest.p.id),[{kind:'initial',mode:'simulation'},{kind:'follow_up',mode:'simulation'}]);
+
+ const optOutTest=await apolloTest('apollo-unsubscribe');
+ assert.equal((await sendApollo(optOutTest)).status,303);
+ const optOutMessage=sequences.get((await binding(optOutTest)).apollo_sequence_id).message;
+ Object.assign(optOutMessage,{status:'completed',unsubscribe:true});
+ await pilot.poll();
+ assert.equal((await record(optOutTest.p.id)).stop_reason,'Recipient opted out');
+ assert.deepEqual(await deliveries(optOutTest.p.id),[{kind:'initial',mode:'simulation'}]);
+ const suppressedApollo=await apolloTest('apollo-after-unsubscribe');
+ assert.equal((await sendApollo(suppressedApollo)).status,409);
+ assert.equal(enrollments,3);
+ assert.deepEqual(await deliveries(suppressedApollo.p.id),[]);
+
+ // The Apollo transport was mocked. No live transport or sales transaction is invoked.
  assert.equal((await q('SELECT count(*)::int n FROM contracts')).rows[0].n,0);
  assert.equal((await q('SELECT count(*)::int n FROM events')).rows[0].n,0);
  assert.equal((await q("SELECT count(*)::int n FROM organization_campaign_outreach_receipts WHERE mode<>'simulation'")).rows[0].n,0);

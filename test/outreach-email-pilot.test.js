@@ -27,7 +27,7 @@ async function fixture(t){
  CREATE TABLE vivid_synthetic_staging(id int PRIMARY KEY,marker text);
  CREATE TABLE organization_campaign_plans(id int PRIMARY KEY,organization_id int,advertiser_id int,
   email_subject text,email_body text,recipient_email text,status text,owner_user_id int,sales_opportunity_id int,
-  inventory_snapshot jsonb,updated_at timestamptz DEFAULT now());
+  inventory_snapshot jsonb,version int DEFAULT 1,updated_at timestamptz DEFAULT now());
  CREATE TABLE organization_campaign_outreach(plan_id int PRIMARY KEY,organization_id int,initial_simulated_at timestamptz,
   follow_up_due_at timestamptz,follow_up_simulated_at timestamptz,follow_up_mode text,stopped_at timestamptz,stop_reason text,
   updated_at timestamptz);

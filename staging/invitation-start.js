@@ -66,7 +66,9 @@ async function start(){
  native.invitationMail=create({q:(...args)=>native.exports.q(...args),fetch:sendFetch,apiKey:process.env.INVITATION_RESEND_KEY,from:process.env.INVITATION_FROM,origin,requestId:fixture.request,enabled:process.env.INVITATION_TEST_MODE==='manual'});
  native._compile(source,filename);
  const {app,pool,q}=native.exports;
- const mailPilot=mailPilotModule.create({q,pool,organizationId:fixture.org,transport,apollo});
+ const outreach=require('../workflow/outreach'),simulation=require('./discovery-provider').create(q).outreach;
+ if(apollo?.canSend)app.locals.apolloOutreachRecipient=apollo.recipient;
+ const mailPilot=mailPilotModule.create({q,pool,organizationId:fixture.org,transport,apollo,simulation});
  let ready=false;
  app.get('/_staging/health',async(req,res)=>{try{await q('SELECT 1');res.status(ready?200:503).json({ready,environment:'native-invitation-test'});}catch{res.status(503).json({ready:false});}});
  mountReview(app,{q,fixture,origin:'http://127.0.0.1:'+Number(process.env.PORT||3000),password:process.env.STAGING_QA_PASSWORD,mode:process.env.INVITATION_TEST_MODE});
@@ -80,22 +82,18 @@ async function start(){
   }
   ready=true;
  }catch(error){await new Promise(resolve=>server.close(resolve));await pool.end();throw error;}
- const outreach=require('../workflow/outreach'),simulation=require('./discovery-provider').create(q).outreach;
  let processing=false;
- const runFollowUps=async()=>{if(processing||!ready)return;processing=true;try{
-  await outreach.runDue(q,pool,simulation);
- }catch(error){console.error('Private follow-up simulation check failed:',error?.code||error?.name||'Error');}finally{processing=false;}};
- const timer=setInterval(runFollowUps,30000);timer.unref();
- let checkingReplies=false;
- const replyTimer=transport||apollo?setInterval(async()=>{
-  if(!ready||checkingReplies)return;
-  checkingReplies=true;
-  try{await mailPilot.poll();}
-  catch(error){console.error('Private reply test failed:',error?.code||error?.name||'Error');}
-  finally{checkingReplies=false;}
- },30000):null;
- replyTimer?.unref();
- process.once('SIGTERM',()=>{clearInterval(timer);clearInterval(replyTimer);server.close(()=>pool.end().then(()=>process.exit(0)));});
+ const timer=setInterval(async()=>{
+  if(processing||!ready)return;
+  processing=true;
+  try{
+   await mailPilot.poll();
+   await outreach.runDue(q,pool,simulation,new Date(),mailPilot.canFollowUp);
+  }catch(error){console.error('Private outreach check failed:',error?.code||error?.name||'Error');}
+  finally{processing=false;}
+ },30000);
+ timer.unref();
+ process.once('SIGTERM',()=>{clearInterval(timer);server.close(()=>pool.end().then(()=>process.exit(0)));});
  console.log(JSON.stringify({format:'native-invitation-test-ready',request:fixture.request,mode:process.env.INVITATION_TEST_MODE,synthetic:true}));
 }
 if(require.main===module)start().catch(error=>{console.error('Private invitation startup failed:',error?.name||'Error',error?.code||'',String(error?.stack||'').split('\n').filter(line=>/^\s+at /.test(line)).slice(0,5).join('\n'));process.exitCode=1;});
