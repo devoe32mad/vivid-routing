@@ -9,8 +9,13 @@ test('manual and automatic outreach/follow-up are independent; CRM stays populat
  const old=process.env.STAGING_QA_PASSWORD;process.env.STAGING_QA_PASSWORD='outreach-synthetic-password-'.repeat(3);let server;
  try{
  await bootstrap(pool,prepare(require('node:path').resolve(__dirname,'..')));const f=await require('../staging/workflow-fixtures').seed(pool);
- const provider=require('../staging/discovery-provider').create(q,{baseUrl:'https://private.example.invalid'});
+ const publicOrigin='https://private.example.invalid';
+ const provider=require('../staging/discovery-provider').create(q,{baseUrl:publicOrigin});
  const app=express();app.use(express.urlencoded({extended:false}));app.use(session({secret:'test-only',resave:false,saveUninitialized:false}));
+ app.use('/_staging/outreach/opt-out',(req,res,next)=>{
+  if(req.method==='POST'&&req.get('origin')!==publicOrigin)return res.sendStatus(403);
+  next();
+ });
  app.get('/fixture/:name',(req,res)=>{const n=req.params.name;req.session.orgUser={id:f.users[n],organization_id:n==='owner-b'?f.foreignOrg:f.org};res.send('ok');});
  mount(app,{q,pool,providers:provider});
  server=await new Promise(r=>{const s=app.listen(0,'127.0.0.1',()=>r(s));});const origin='http://127.0.0.1:'+server.address().port,cookies={};
@@ -142,18 +147,19 @@ test('manual and automatic outreach/follow-up are independent; CRM stays populat
  const selfHtml=await(await get(self.path)).text();
  const link=new URL(selfHtml.match(/href="([^"]+)"[^>]*>Open recipient unsubscribe page<\/a>/)?.[1]);
  const token=link.hash.slice(1);
- assert.equal(link.origin,'https://private.example.invalid');
+ assert.equal(link.origin,publicOrigin);
  const page=await fetch(origin+link.pathname+link.hash);
  const optOutPage=await page.text();
  assert.equal(page.status,200,optOutPage);
- assert.equal(page.headers.get('referrer-policy'),'no-referrer');
+ assert.equal(page.headers.get('referrer-policy'),'strict-origin');
  const input={value:''},button={disabled:true};
  const script=optOutPage.match(/<script nonce="[^"]+">([\s\S]+?)<\/script>/)[1];
  vm.runInNewContext(script,{location:{hash:link.hash},document:{querySelector:selector=>selector==='button'?button:input}});
  assert.equal(input.value,token);
  assert.equal(button.disabled,false);
  assert.ok((await record(self.p.id)).follow_up_due_at,'opening the link leaves the schedule intact');
- const confirm=body=>fetch(origin+link.pathname,{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams(body)});
+ const confirm=(body,requestOrigin=publicOrigin)=>fetch(origin+link.pathname,{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded',origin:requestOrigin},body:new URLSearchParams(body)});
+ assert.equal((await confirm({token,confirm:'yes'},'null')).status,403);
  assert.equal((await confirm({token})).status,400);
  assert.equal((await confirm({token:'0'.repeat(64),confirm:'yes'})).status,404);
  assert.ok((await record(self.p.id)).follow_up_due_at,'unconfirmed and invalid requests leave the schedule intact');

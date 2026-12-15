@@ -22,7 +22,9 @@ function create(baseUrl){
   const reply=(res,status,title,body,nonce)=>{
    res.set({
     'Cache-Control':'no-store',
-    'Referrer-Policy':'no-referrer',
+    // The private gateway requires a same-origin form POST. Keep the origin
+    // while withholding the page path. The token stays in the fragment and POST body.
+    'Referrer-Policy':'strict-origin',
     'X-Robots-Tag':'noindex, nofollow',
     'X-Frame-Options':'DENY',
     'Content-Security-Policy':`default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; style-src 'unsafe-inline'; script-src ${nonce?`'nonce-${nonce}'`:"'none'"}`
