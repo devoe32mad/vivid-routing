@@ -43,7 +43,12 @@ function work(s,d,section){
  const card=(name,stage,next,href,label,detail='')=>`<article class="workflow-card"><div><span class="pill gray">${h(stage)}</span><h2>${h(name)}</h2>${detail?`<p class="muted">${h(detail)}</p>`:''}<p><b>Next: ${h(next)}</b></p></div><div>${link(href,label)}</div></article>`;
  if(section==='outreach')rows=d.plans.map(p=>card(d.advertisers.find(a=>a.id===p.advertiser_id)?.name||'Sponsor',p.status,'Review the complete sponsor email',url(s,'/org-campaign-plans/'+p.id),'Open email',d.inventory.find(i=>i.id===p.inventory_id)?.title));
  if(section==='follow-ups'){
-  rows=d.plans.filter(p=>p.initial_simulated_at||p.follow_up_due_at||p.stopped_at).map(p=>card(d.advertisers.find(a=>a.id===p.advertiser_id)?.name||'Sponsor',p.stopped_at?'Stopped':p.follow_up_simulated_at?'Simulated follow-up':p.follow_up_due_at?'Scheduled':'Manual follow-up',p.stopped_at?p.stop_reason:p.follow_up_due_at?'Due '+day(p.follow_up_due_at):'Open the sponsor plan to record a response or follow up.',url(s,'/org-campaign-plans/'+p.id),'Open sponsor plan',d.inventory.find(i=>i.id===p.inventory_id)?.title));
+  rows=d.plans.filter(p=>p.initial_simulated_at||p.follow_up_due_at||p.stopped_at||p.recipient_opted_out).map(p=>{
+   const stopReason=p.recipient_opted_out?'Recipient opted out':p.stopped_at?p.stop_reason:'';
+   const status=stopReason?'Stopped':p.follow_up_simulated_at?'Simulated follow-up':p.follow_up_due_at?'Scheduled':'Manual follow-up';
+   const detail=stopReason||(p.follow_up_due_at?'Due '+day(p.follow_up_due_at):'Open the sponsor plan to record a response or follow up.');
+   return card(d.advertisers.find(a=>a.id===p.advertiser_id)?.name||'Sponsor',status,detail,url(s,'/org-campaign-plans/'+p.id),'Open sponsor plan',d.inventory.find(i=>i.id===p.inventory_id)?.title);
+  });
   if(d.settings.crm_enabled)rows.push(...d.tasks.filter(t=>t.status==='Open'&&!d.plans.some(p=>p.task_id===t.id&&p.initial_simulated_at)).map(t=>card(t.sponsor_name,'Follow-up',t.task_description,url(s,'/org-sponsors/'+t.advertiser_id,{task:t.id}),'Open follow-up',[t.owner_name||'Unassigned',t.due_date?'Due '+day(t.due_date):'No due date'].join(' · '))));
  }
  if(section==='onboarding')rows=d.requests.filter(r=>!['Complete','Completed'].includes(r.setup_status)).map(r=>card(r.business_name,r.status,r.setup_status||'Review sponsor setup',url(s,'/org-advertising-request/'+r.id),'Open sponsor setup',r.opportunity_name));

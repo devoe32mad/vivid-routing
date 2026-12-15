@@ -77,7 +77,7 @@ async function start(){
  const outreach=require('../workflow/outreach'),simulation=require('./discovery-provider').create(q).outreach;
  let processing=false;
  const runFollowUps=async()=>{if(processing||!ready)return;processing=true;try{
-  await require('../workflow/routes').transaction(pool,query=>outreach.runDue(query,simulation));
+  await outreach.runDue(q,pool,simulation);
  }catch(error){console.error('Private follow-up simulation check failed:',error?.code||error?.name||'Error');}finally{processing=false;}};
  const timer=setInterval(runFollowUps,30000);timer.unref();
  process.once('SIGTERM',()=>{clearInterval(timer);server.close(()=>pool.end().then(()=>process.exit(0)));});

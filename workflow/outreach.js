@@ -17,6 +17,27 @@ function preferences(body,previous={},provider){
 }
 async function get(q,org,plan){return (await q("SELECT * FROM organization_campaign_outreach WHERE organization_id=$1 AND plan_id=$2",[org,plan])).rows[0]||null;}
 async function receipts(q,org,plan){return (await q("SELECT kind,mode,simulated_at,recipient_email,subject,body FROM organization_campaign_outreach_receipts WHERE organization_id=$1 AND plan_id=$2 ORDER BY id",[org,plan])).rows;}
+async function initialReceipt(q,p){
+ return (await q("SELECT recipient_email,body FROM organization_campaign_outreach_receipts WHERE organization_id=$1 AND plan_id=$2 AND kind='initial'",[p.organization_id,p.id])).rows[0];
+}
+async function lockRecipient(q,organizationId,email){
+ // Serialize a simulated send with an opt-out for the same organization and address.
+ await q("SELECT pg_advisory_xact_lock(hashtext('vivid-outreach:' || $1::text),hashtext(LOWER(BTRIM($2))))",[organizationId,email]);
+}
+async function isOptedOut(q,organizationId,email){
+ return (await q("SELECT 1 FROM staging_campaign_outreach_opt_outs WHERE organization_id=$1 AND recipient_email=LOWER(BTRIM($2))",[organizationId,email])).rows.length>0;
+}
+async function showRecipientStatus(q,organizationId,plans,provider){
+ if(!canSimulate(provider)||!plans.length)return;
+ const rows=(await q(`SELECT p.id,COALESCE(r.recipient_email,p.recipient_email) AS outreach_recipient,
+ o.recorded_at IS NOT NULL AS recipient_opted_out
+ FROM organization_campaign_plans p
+ LEFT JOIN organization_campaign_outreach_receipts r ON r.plan_id=p.id AND r.organization_id=p.organization_id AND r.kind='initial'
+ LEFT JOIN staging_campaign_outreach_opt_outs o ON o.organization_id=p.organization_id AND o.recipient_email=LOWER(BTRIM(COALESCE(r.recipient_email,p.recipient_email)))
+ WHERE p.organization_id=$1 AND p.id=ANY($2::int[])`,[organizationId,plans.map(p=>p.id)])).rows;
+ const byId=new Map(rows.map(row=>[row.id,row]));
+ for(const plan of plans)Object.assign(plan,byId.get(plan.id));
+}
 async function locked(q,org,id){
  const p=(await q("SELECT * FROM organization_campaign_plans WHERE organization_id=$1 AND id=$2 FOR UPDATE",[org,id])).rows[0];
  if(!p)throw fail("Sponsor plan not found.",404);
@@ -32,6 +53,17 @@ async function stop(q,p,a,actor,reason){
  if(!a||a.stopped_at)return;
  await q("UPDATE organization_campaign_outreach SET stopped_at=now(),stop_reason=$3,follow_up_due_at=NULL,updated_at=now() WHERE organization_id=$1 AND plan_id=$2 AND stopped_at IS NULL",[p.organization_id,p.id,reason]);
  await audit(q,p,actor,"Campaign follow-up stopped",reason+"; no real email sent.");
+}
+async function recordOptOut(q,p,a,actor){
+ const initial=await initialReceipt(q,p);
+ const recipient=initial?.recipient_email||p.recipient_email;
+ if(!recipient||(!initial&&p.status!=="Reviewed"))throw fail("Save and review the recipient before recording an opt-out.",409);
+ await lockRecipient(q,p.organization_id,recipient);
+ const recorded=(await q(`INSERT INTO staging_campaign_outreach_opt_outs(organization_id,recipient_email,source_plan_id,actor_id)
+ VALUES($1,LOWER(BTRIM($2)),$3,$4) ON CONFLICT(organization_id,recipient_email) DO NOTHING RETURNING recorded_at`,
+ [p.organization_id,recipient,p.id,actor])).rows[0];
+ if(recorded)await audit(q,p,actor,"Sponsor outreach opt-out","This email address is blocked from simulated outreach for this organization.");
+ if(initial)await stop(q,p,a,actor,"Recipient opted out");
 }
 async function eligibility(q,p){
  if(p.status!=="Reviewed"||!p.sales_opportunity_id||!p.recipient_email||!p.email_subject||!p.email_body)return "Plan needs review";
@@ -78,22 +110,28 @@ function followUpCopy(p){
  return {subject:"Follow-up: "+p.email_subject.slice(0,185),body:"Hello,\n\nFollowing up on the sponsorship opportunity we shared: "+String(p.inventory_snapshot?.title||"the selected placement")+". Please let us know if you would like to discuss the opportunity or if it is not a fit.\n\nThank you."};
 }
 // All receipts are simulation only: no network call, no email transport, and no provider token.
-async function deliver(q,p,a,provider,kind,actor){
+async function deliver(q,p,a,provider,kind,actor,{skipOptedOut=false}={}){
  await assertSimulation(q,provider);
  if(!a||a.stopped_at)throw fail("Outreach has been stopped for this plan.",409);
  if(kind==="initial"&&a.initial_simulated_at)return;
+ let initial;
  if(kind==="follow_up"){
   if(a.follow_up_simulated_at)return;
   if(!a.initial_simulated_at)throw fail("Review and simulate the first outreach before following up.",409);
-  const initial=(await q("SELECT recipient_email FROM organization_campaign_outreach_receipts WHERE organization_id=$1 AND plan_id=$2 AND kind='initial'",[p.organization_id,p.id])).rows[0];
+  initial=await initialReceipt(q,p);
   if(!initial||initial.recipient_email!==p.recipient_email){await stop(q,p,a,actor,"Recipient changed after initial outreach");return;}
  }
  const reason=await eligibility(q,p);
  if(reason){if(kind==="follow_up"){await stop(q,p,a,actor,reason);return;}throw fail(reason+". Review the campaign first.",409);}
+ await lockRecipient(q,p.organization_id,p.recipient_email);
+ if(await isOptedOut(q,p.organization_id,p.recipient_email)){
+  if(!skipOptedOut)throw fail("This recipient has opted out of outreach from this organization.",409);
+  if(initial)await stop(q,p,a,actor,"Recipient opted out");
+  return;
+ }
  const copy=kind==="initial"?{subject:p.email_subject,body:p.email_body}:followUpCopy(p);
  if(kind==='follow_up'){
   // Repeat the reviewed placement links without adding any new offers.
-  const initial=(await q("SELECT body FROM organization_campaign_outreach_receipts WHERE organization_id=$1 AND plan_id=$2 AND kind='initial'",[p.organization_id,p.id])).rows[0];
   const links=String(initial?.body||'').split(/\r?\n/).filter(line=>/^https?:\/\/[^\s]+\/advertise\//.test(line));
   if(links.length)copy.body+='\n\nReview the sponsorship options we shared:\n'+links.join('\n');
  }
@@ -108,6 +146,7 @@ async function deliver(q,p,a,provider,kind,actor){
   await schedule(q,p);
  }else await q("UPDATE organization_campaign_outreach SET follow_up_simulated_at=$3,follow_up_due_at=NULL,updated_at=now() WHERE organization_id=$1 AND plan_id=$2",[p.organization_id,p.id,r.simulated_at]);
  await audit(q,p,actor,kind==="initial"?"Simulated sponsor outreach":"Simulated sponsor follow-up","Private sandbox only; no real email sent. Plan #"+p.id+".");
+ return true;
 }
 async function save(q,s,p,body,provider){
  const prior=await get(q,s.organizationId,p.id),m=preferences(body,prior||{},provider);
@@ -116,7 +155,7 @@ async function save(q,s,p,body,provider){
  WHERE organization_campaign_outreach.organization_id=EXCLUDED.organization_id RETURNING *`,[s.organizationId,p.id,m.outreach_mode,m.follow_up_mode,m.follow_up_days])).rows[0];
  if(!a)throw fail("Sponsor plan unavailable.",409);
  await schedule(q,p);
- if(p.status==="Reviewed"&&a.outreach_mode==="automatic"&&!a.initial_simulated_at&&!a.stopped_at)await deliver(q,p,a,provider,"initial",s.actor);
+ if(p.status==="Reviewed"&&a.outreach_mode==="automatic"&&!a.initial_simulated_at&&!a.stopped_at)await deliver(q,p,a,provider,"initial",s.actor,{skipOptedOut:true});
 }
 async function action(q,s,p,body,provider){
  if(!s.canEdit)throw fail("Your account has read-only access.");
@@ -135,21 +174,34 @@ async function action(q,s,p,body,provider){
  case "response":
   if(!a.initial_simulated_at)throw fail("No outreach has been recorded yet.",409);
   await stop(q,current,a,s.actor,"Sponsor response recorded");break;
+ case "opt_out": await recordOptOut(q,current,a,s.actor);break;
  default: throw fail("Unknown outreach action.",400);
  }
 }
-async function runDue(q,provider,now=new Date()){
+async function runDue(q,pool,provider,now=new Date()){
  await assertSimulation(q,provider);
- const rows=(await q(`SELECT organization_id,plan_id FROM organization_campaign_outreach
- WHERE follow_up_mode='automatic' AND follow_up_due_at<=$1 AND follow_up_simulated_at IS NULL AND stopped_at IS NULL
- ORDER BY follow_up_due_at,plan_id LIMIT 25`,[now])).rows;
+ const rows=(await q(`SELECT m.organization_id,m.plan_id FROM organization_campaign_outreach m
+ JOIN organization_campaign_outreach_receipts r ON r.plan_id=m.plan_id AND r.organization_id=m.organization_id AND r.kind='initial'
+ LEFT JOIN staging_campaign_outreach_opt_outs o ON o.organization_id=m.organization_id AND o.recipient_email=LOWER(BTRIM(r.recipient_email))
+ WHERE m.follow_up_simulated_at IS NULL AND m.stopped_at IS NULL
+ AND (o.recorded_at IS NOT NULL OR (m.follow_up_mode='automatic' AND m.follow_up_due_at<=$1))
+ ORDER BY m.follow_up_due_at NULLS FIRST,m.plan_id LIMIT 25`,[now])).rows;
+ const {transaction}=require("./routes");
  let processed=0;
  for(const row of rows){
-  const {p,a}=await locked(q,row.organization_id,row.plan_id);
-  if(!a||!a.follow_up_due_at||new Date(a.follow_up_due_at)>now||a.follow_up_mode!=="automatic"||a.follow_up_simulated_at||a.stopped_at)continue;
-  if(p.status!=="Reviewed"){await schedule(q,p);continue;}
-  await deliver(q,p,a,provider,"follow_up",null);processed++;
+  const simulated=await transaction(pool,async query=>{
+   const {p,a}=await locked(query,row.organization_id,row.plan_id);
+   if(!a||a.follow_up_simulated_at||a.stopped_at)return;
+   const initial=await initialReceipt(query,p);
+   if(initial&&await isOptedOut(query,p.organization_id,initial.recipient_email)){
+    await stop(query,p,a,null,"Recipient opted out");return;
+   }
+   if(!a.follow_up_due_at||new Date(a.follow_up_due_at)>now||a.follow_up_mode!=="automatic")return;
+   if(p.status!=="Reviewed"){await schedule(query,p);return;}
+   return deliver(query,p,a,provider,"follow_up",null,{skipOptedOut:true});
+  });
+  if(simulated)processed++;
  }
  return processed;
 }
-module.exports={defaults,canSimulate,preferences,get,receipts,save,action,runDue,followUpCopy};
+module.exports={defaults,canSimulate,preferences,get,receipts,showRecipientStatus,save,action,runDue,followUpCopy};

@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
 const {PGlite}=require('@electric-sql/pglite'),express=require('express'),session=require('express-session');
-const {prepare}=require('../staging/prepare'),{bootstrap}=require('../staging/start'),{mount,transaction}=require('../workflow/routes');
+const {prepare}=require('../staging/prepare'),{bootstrap}=require('../staging/start'),{mount}=require('../workflow/routes');
 const outreach=require('../workflow/outreach'),campaign=require('../workflow/campaign-store');
 const hidden=html=>Object.fromEntries([...html.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)"/g)].map(m=>[m[1],m[2]]));
 test('manual and automatic outreach/follow-up are independent; CRM stays populated and simulated delivery is idempotent',async()=>{
@@ -59,8 +59,8 @@ test('manual and automatic outreach/follow-up are independent; CRM stays populat
  assert.equal((await action(plans[1],'response')).status,303);assert.ok((await record(plans[1].p.id)).stopped_at);
  assert.equal((await action(plans[1],'test_due')).status,409);
  const now=new Date(Date.now()+6*86400000);
- assert.equal(await transaction(pool,query=>outreach.runDue(query,provider.outreach,now)),1);
- assert.equal(await transaction(pool,query=>outreach.runDue(query,provider.outreach,now)),0);
+ assert.equal(await outreach.runDue(q,pool,provider.outreach,now),1);
+ assert.equal(await outreach.runDue(q,pool,provider.outreach,now),0);
  assert.deepEqual(await deliveries(plans[1].p.id),[{kind:'initial',mode:'simulation'}]);
  assert.deepEqual(await deliveries(plans[2].p.id),[{kind:'initial',mode:'simulation'}]);
  assert.deepEqual(await deliveries(plans[3].p.id),[{kind:'initial',mode:'simulation'},{kind:'follow_up',mode:'simulation'}]);
@@ -90,15 +90,50 @@ test('manual and automatic outreach/follow-up are independent; CRM stays populat
  assert.equal((await deliveries(manual.p.id)).length,2);
  assert.equal((await action(manual,'test_due')).status,409);
  assert.equal((await deliveries(manual.p.id)).length,2);
- 
- 
+
+ // A reply stopped this plan only. An opt-out also covers every plan for the address within the organization.
+ const optedOut=plans[1],email=(await record(optedOut.p.id)).recipient_email;
+ const reviewedPlan=async({org=f.org,inventory=f.inventory,account='owner-a',recipient=email,mode='automatic'}={})=>{
+  const a=(await q("INSERT INTO advertisers(organization_id,name,account_owner_user_id) VALUES($1,'Synthetic opt-out check',$2) RETURNING id",[org,f.users[account]])).rows[0].id;
+  const query='?organization_id='+org;
+  const html=await(await get('/org-campaign-builder/new'+query+'&inventory_id='+inventory+'&advertiser_id='+a,account)).text();
+  const body={...planValues(html,a,mode,'automatic'),recipient_email:recipient,owner_user_id:f.users[account]};
+  const saved=await post('/org-campaign-plans'+query,body,account);
+  assert.equal(saved.status,303,await saved.text());
+  const {id}=(await q('SELECT id FROM organization_campaign_plans WHERE organization_id=$1 AND advertiser_id=$2',[org,a])).rows[0];
+  return {p:await record(id),path:saved.headers.get('location'),body};
+ };
+ const pending=await reviewedPlan({recipient:email.toUpperCase()});
+ assert.ok(pending.p.follow_up_due_at);
+ assert.match(await(await get(optedOut.path)).text(),/Record recipient opt-out/);
+ assert.equal((await action(optedOut,'opt_out','reader-a')).status,403);
+ assert.equal((await action(optedOut,'opt_out')).status,303);
+ assert.equal((await action(optedOut,'opt_out')).status,303);
+ assert.equal((await q('SELECT count(*)::int AS n FROM staging_campaign_outreach_opt_outs')).rows[0].n,1);
+ assert.match(await(await get(pending.path)).text(),/Stopped — recipient opted out/);
+ assert.equal((await action(pending,'test_due')).status,409);
+ assert.equal(await outreach.runDue(q,pool,provider.outreach,new Date()),0);
+ assert.equal((await record(pending.p.id)).follow_up_due_at,null);
+ assert.deepEqual(await deliveries(pending.p.id),[{kind:'initial',mode:'simulation'}]);
+ const blocked=await reviewedPlan();
+ assert.ok(blocked.p.sales_opportunity_id&&blocked.p.task_id);
+ assert.deepEqual(await deliveries(blocked.p.id),[]);
+ const manualBlocked=await reviewedPlan({mode:'review'});
+ assert.equal((await action(manualBlocked,'initial')).status,409);
+ assert.deepEqual(await deliveries(manualBlocked.p.id),[]);
+ const foreignPlacement=(await q(`INSERT INTO organization_opportunities(organization_id,space_id,title,price,pricing_unit,suggested_term_length,suggested_term_unit,status,is_active)
+ VALUES($1,$2,'Synthetic foreign placement',1000,'Per Year',1,'Years','Available',true) RETURNING id`,[f.foreignOrg,f.foreignLoc])).rows[0].id;
+ const foreign=await reviewedPlan({org:f.foreignOrg,inventory:foreignPlacement,account:'owner-b'});
+ assert.deepEqual(await deliveries(foreign.p.id),[{kind:'initial',mode:'simulation'}]);
+
  const follow=await(await get('/org-campaign-builder'+base+'&section=follow-ups')).text();assert.match(follow,/Synthetic automatic automatic/);
+ if(require('../enterprise/campaign-builder').enabled())assert.match(follow,/Recipient opted out/);
  const pref=await(await get('/org-workflow-settings'+base)).text();assert.equal((await post('/org-workflow-settings'+base,{...hidden(pref),crm_enabled:'true'})).status,303);
  const visible=await(await get('/org-sponsors'+base)).text();assert.match(visible,/Sales stages/);
  // No live transport or sales transaction is invoked.
  assert.equal((await q('SELECT count(*)::int n FROM contracts')).rows[0].n,0);
  assert.equal((await q('SELECT count(*)::int n FROM events')).rows[0].n,0);
  assert.equal((await q("SELECT count(*)::int n FROM organization_campaign_outreach_receipts WHERE mode<>'simulation'")).rows[0].n,0);
- await assert.rejects(transaction(pool,query=>outreach.runDue(query,undefined,now)),/not connected/);
+ await assert.rejects(outreach.runDue(q,pool,undefined,now),/not connected/);
  }finally{if(server)await new Promise(r=>server.close(r));await db.close();if(old===undefined)delete process.env.STAGING_QA_PASSWORD;else process.env.STAGING_QA_PASSWORD=old;}
 });

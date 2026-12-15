@@ -92,7 +92,7 @@ test('private invitation continues through native setup, scoped QR routing and a
    assert.match(await(await request(requestPath,owner)).text(),/Connected to an existing sponsor record/);
    const onboarding=await request(saved.headers.get('location'),owner);assert.equal(onboarding.status,200);assert.match(await onboarding.text(),new RegExp('/org-advertising-request/'+f.request+'\\?'));
    const sample=load('./staging/discovery-provider').create(query);
-   assert.equal(await load('./workflow/routes').transaction(pool,q=>load('./workflow/outreach').runDue(q,sample.outreach,new Date(Date.now()+6*86400000))),0);
+   assert.equal(await load('./workflow/outreach').runDue(q,pool,sample.outreach,new Date(Date.now()+6*86400000)),0);
    assert.equal((await query('SELECT COUNT(*)::int n FROM organization_campaign_outreach_receipts WHERE plan_id=$1',[plan.id])).rows[0].n,1);
 
    assert.equal(mail.length,0,'simulated outreach and inquiry link do not send any real mail');
