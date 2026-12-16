@@ -1,22 +1,11 @@
 'use strict';
 
-const {h} = require('../workflow/view');
+const {emailHtml} = require('./outreach-pilot-html');
 const {RECIPIENT: sender} = require('./invitation-mail');
 const recipient = 'michaelandrewdevoe@gmail.com';
 const API = 'https://api.apollo.io/api/v1/';
 const isApolloId = value => typeof value === 'string' && /^[a-f0-9]{24}$/.test(value);
 const usableKey = key => typeof key === 'string' && key.length > 0 && !/\s/.test(key);
-
-function emailHtml(text){
- const lines=text.split(/\r\n?|\n/).map(line=>{
-  const escaped=h(line);
-  if(!/^https?:\/\/[^\s<>"']+$/.test(line))return escaped;
-  let url;
-  try{url=new URL(line);}catch{return escaped;}
-  return url.username||url.password?escaped:`<a href="${h(url.href)}">${escaped}</a>`;
- });
- return `<div>${lines.join('<br>')}</div>`;
-}
 
 function create(fetcher, env) {
  const {OUTREACH_APOLLO_PILOT_KEY: readKey, OUTREACH_APOLLO_PILOT_SEQUENCE_ID: sequenceId,

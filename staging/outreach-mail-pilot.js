@@ -37,6 +37,7 @@ const planSource=`FROM organization_campaign_plans p
 
 function create({q,pool,organizationId,transport,apollo,simulation}){
  const providers={resend:transport,apollo};
+ const resendRecipient=transport?.recipient??RECIPIENT;
  const enabledProviders=Object.keys(providers).filter(name=>providers[name]);
  async function assertSynthetic(query=q){
   const marker=(await query('SELECT marker FROM vivid_synthetic_staging WHERE id=1')).rows[0];
@@ -57,7 +58,7 @@ function create({q,pool,organizationId,transport,apollo,simulation}){
   if(!transport)throw fail('Test email is disabled until the private provider connection is configured.',409);
   const random=randomBytes(16).toString('hex'),address=transport.replyAddress(random);
   const plan=await transaction(pool,async query=>{
-   const p=await eligiblePlan(query,s,planId);
+   const p=await eligiblePlan(query,s,planId,{recipient:resendRecipient});
    const claimed=(await query(`INSERT INTO staging_outreach_email_pilots(plan_id,organization_id,requested_by,reply_address,state)
    VALUES($1,$2,$3,$4,'attempting') ON CONFLICT(plan_id) DO NOTHING RETURNING plan_id`,
    [p.id,organizationId,s.actor,address])).rows[0];
@@ -217,7 +218,7 @@ function create({q,pool,organizationId,transport,apollo,simulation}){
     const fields=`<input type="hidden" name="organization_id" value="${organizationId}"><input type="hidden" name="plan_id" value="${p.id}">
      <input type="hidden" name="csrf" value="${h(token(req))}">`;
     const send=transport&&p.pending&&!p.state?`<form method="post" action="${path}">${fields}
-     <label><input type="checkbox" name="confirm" value="yes" required> Send one real test email to ${RECIPIENT}</label><button>Send test email</button></form>`:'';
+     <label><input type="checkbox" name="confirm" value="yes" required> Send one real test email to ${h(resendRecipient)}</label><button>Send test email</button></form>`:'';
     const sendApollo=apollo?.canSend&&p.apollo_ready&&!p.state?apolloTestForm(s,p,token(req),apollo.recipient):'';
     const retryApollo=apollo?.canSend&&p.pending&&p.apollo_retry?`<form method="post" action="${path}">${fields}
      <input type="hidden" name="version" value="${p.version}">
@@ -228,7 +229,7 @@ function create({q,pool,organizationId,transport,apollo,simulation}){
     return `<article><h2>${h(p.name)} · ${h(p.placement)}</h2><p>${h(state+check)}</p>${p.apollo_failure?`<p>${h(p.apollo_failure)}</p>`:''}${sendApollo}${retryApollo}${link}${send}</article>`;
    }).join('');
    const instructions=apollo?.canSend?'Use a reviewed plan with automatic follow-up. Vivid saves the Apollo message and checks for replies.':
-    apollo?'Link the existing Apollo test to a plan to check its reply.':transport?`The private test can send one email to ${RECIPIENT}.`:'Set up the private mail connection to enable test email.';
+    apollo?'Link the existing Apollo test to a plan to check its reply.':transport?`The private test can send one email to ${h(resendRecipient)}.`:'Set up the private mail connection to enable test email.';
    res.type('html').send(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Outreach email test · Vivid</title><style>body{margin:0;background:#f4f7f6;color:#163039;font:17px/1.5 system-ui}main{max-width:760px;margin:40px auto;padding:24px}article{padding:20px;margin:16px 0;background:white;border-radius:12px}button{background:#146653;color:white;padding:9px 14px;border:0;border-radius:8px;margin-left:12px}</style><body><main><p><a href="${h(url(s,'/org-campaign-builder',{section:'follow-ups'}))}">Back to Replies &amp; follow-ups</a></p><h1>Outreach email test</h1><p>A matched reply stops the selected plan’s pending simulated follow-up.</p><p>${instructions}</p>
    ${rows||'<p>Review a plan with an example.invalid address and enable automatic follow-up.</p>'}</main></body></html>`);
   }));

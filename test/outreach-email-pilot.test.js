@@ -132,6 +132,23 @@ test('a manually approved private email goes only to Mike and a matched human re
  assert.equal(calls.length,count);
 });
 
+test('the Resend onboarding sender uses the isolated key and only sends to the test Gmail inbox',async()=>{
+ const urls=[2,4,5].map(id=>'https://private.example.invalid/advertise/test/location/1/opportunity/'+id);
+ let payload;
+ const transport=resend.create(async(url,options)=>{
+  assert.equal(url,'https://api.resend.com/emails');
+  assert.equal(options.headers.authorization,'Bearer re_test_receiving');
+  payload=JSON.parse(options.body);
+  return json({id:'105bab93-64c5-424b-be9a-3fa5e0f34562'});
+ },{...settings,OUTREACH_EMAIL_PILOT_FROM:'onboarding@resend.dev'});
+ const requestKey='vivid-outreach-pilot/'+'a'.repeat(32);
+ await transport.send({address:transport.replyAddress('a'.repeat(32)),requestKey,subject:'Private test',text:urls.join('\n')});
+ assert.equal(payload.to,'michaelandrewdevoe@gmail.com');
+ assert.equal(payload.from,'Vivid Private Test <onboarding@resend.dev>');
+ for(const url of urls)assert.ok(payload.html.includes('<a href="'+url+'">'+url+'</a>'));
+ assert.equal(resend.create(fetch,{...settings,OUTREACH_EMAIL_PILOT_FROM:'anything@resend.dev'}),null);
+});
+
 test('linking the existing Apollo message stops only the selected pending follow-up when Apollo records the reply',async t=>{
  const f=await fixture(t);
  const sequenceId='a'.repeat(24),contactId='b'.repeat(24),messageId='c'.repeat(24);
