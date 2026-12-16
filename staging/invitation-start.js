@@ -66,6 +66,7 @@ async function start(){
  native.invitationMail=create({q:(...args)=>native.exports.q(...args),fetch:sendFetch,apiKey:process.env.INVITATION_RESEND_KEY,from:process.env.INVITATION_FROM,origin,requestId:fixture.request,enabled:process.env.INVITATION_TEST_MODE==='manual'});
  native._compile(source,filename);
  const {app,pool,q}=native.exports;
+ require('./sjn-reply-check').mount(app,sendFetch);
  const outreach=require('../workflow/outreach'),simulation=require('./discovery-provider').create(q).outreach;
  if(apollo?.canSend)app.locals.apolloOutreachRecipient=apollo.recipient;
  const mailPilot=mailPilotModule.create({q,pool,organizationId:fixture.org,transport,apollo,simulation});

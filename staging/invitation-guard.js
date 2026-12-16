@@ -17,6 +17,8 @@ function middleware(app){
  app.use((req,res,next)=>{
   res.setHeader('Cache-Control','no-store');res.setHeader('X-Robots-Tag','noindex, nofollow');
   if(req.path==='/_staging/health'&&req.method==='GET')return next();
+  const relay=require('./sjn-reply-check');
+  if(req.path===relay.path&&req.method==='POST'&&relay.authorized(req))return next();
   const supplied=req.get('x-vivid-staging-auth')||'',expected=process.env.STAGING_ACCESS_SECRET||'';
   if(!/^[a-f0-9]{64}$/.test(supplied)||!/^[a-f0-9]{64}$/.test(expected)||!crypto.timingSafeEqual(Buffer.from(supplied),Buffer.from(expected)))return res.status(401).send('Private Vivid acceptance test.');
   const send=res.send;
