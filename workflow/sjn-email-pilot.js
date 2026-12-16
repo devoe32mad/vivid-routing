@@ -20,13 +20,12 @@ function settings(env, required = false) {
     return null;
   }
   if (env.SJN_EMAIL_PILOT !== 'enabled' || env.VIVID_NATIVE_WORKFLOW !== 'production-v1') return invalid('MODE');
-  const {SJN_EMAIL_PILOT_SUBJECT: subject, SJN_EMAIL_PILOT_BODY: body,
-    SJN_EMAIL_PILOT_RELAY_KEY: relayKey,
-    RESEND_API_KEY: sendKey} = env;
+  const {SJN_EMAIL_PILOT_SUBJECT: subject, SJN_EMAIL_PILOT_BODY: body, SJN_EMAIL_PILOT_RELAY_KEY: relayKey} = env;
+  const sendKey = (env.SJN_EMAIL_PILOT_SEND_KEY || env.RESEND_API_KEY || '').trim();
   if (!subject || subject.length > 200 || /[\r\n]/.test(subject)) return invalid('SUBJECT');
   if (!body || body.length > 15000) return invalid('BODY');
   if (!/^[a-f0-9]{64}$/.test(relayKey || '')) return invalid('RELAY_KEY');
-  if (!/^re_[A-Za-z0-9_-]+$/.test(sendKey || '')) return invalid('SENDING_KEY');
+  if (!/^re_[\x21-\x7e]+$/.test(sendKey)) return invalid('SENDING_KEY');
   const links = body.match(/https:\/\/[^\s]+/g) || [];
   if (links.length !== approvedUrls.size || new Set(links).size !== approvedUrls.size || links.some(link => !approvedUrls.has(link))) return invalid('LINKS');
   return {subject, body, relayKey, sendKey};
