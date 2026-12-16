@@ -14,16 +14,21 @@ const approvedUrls = new Set([marketplace, ...[24, 20, 25].map(id => `${marketpl
 const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 const receivingDomain = /^[a-z0-9-]{1,63}\.resend\.app$/;
 
-function settings(env) {
-  if (env.SJN_EMAIL_PILOT !== 'enabled' || env.VIVID_NATIVE_WORKFLOW !== 'production-v1') return null;
+function settings(env, required = false) {
+  function invalid(field) {
+    if (required) throw Object.assign(new Error('Invalid SJN pilot configuration.'), {code: 'SJN_CONFIG_' + field});
+    return null;
+  }
+  if (env.SJN_EMAIL_PILOT !== 'enabled' || env.VIVID_NATIVE_WORKFLOW !== 'production-v1') return invalid('MODE');
   const {SJN_EMAIL_PILOT_SUBJECT: subject, SJN_EMAIL_PILOT_BODY: body,
     SJN_EMAIL_PILOT_RELAY_KEY: relayKey,
     RESEND_API_KEY: sendKey} = env;
-  if (!subject || subject.length > 200 || /[\r\n]/.test(subject) || !body || body.length > 15000 ||
-      !/^[a-f0-9]{64}$/.test(relayKey || '') ||
-      !/^re_[A-Za-z0-9_-]+$/.test(sendKey || '')) return null;
+  if (!subject || subject.length > 200 || /[\r\n]/.test(subject)) return invalid('SUBJECT');
+  if (!body || body.length > 15000) return invalid('BODY');
+  if (!/^[a-f0-9]{64}$/.test(relayKey || '')) return invalid('RELAY_KEY');
+  if (!/^re_[A-Za-z0-9_-]+$/.test(sendKey || '')) return invalid('SENDING_KEY');
   const links = body.match(/https:\/\/[^\s]+/g) || [];
-  if (links.length !== approvedUrls.size || new Set(links).size !== approvedUrls.size || links.some(link => !approvedUrls.has(link))) return null;
+  if (links.length !== approvedUrls.size || new Set(links).size !== approvedUrls.size || links.some(link => !approvedUrls.has(link))) return invalid('LINKS');
   return {subject, body, relayKey, sendKey};
 }
 
@@ -37,10 +42,10 @@ function create(config, fetcher = fetch) {
       headers: {'content-type': 'application/json', authorization: `Bearer ${config.relayKey}`},
       body: JSON.stringify(row ? {address: replyAddress(row), since: row.requested_at} : {ready: true})
     });
-    if (!response.ok) throw new Error('The reply connection is unavailable.');
+    if (!response.ok) throw Object.assign(new Error('The reply connection is unavailable.'), {code: 'SJN_REPLY_HTTP_' + response.status});
     const {ready, replyId, domain} = await response.json();
     if (ready !== true || !receivingDomain.test(domain || '') || (row && domain !== row.reply_domain) ||
-        (replyId !== null && (!row || !uuid.test(replyId)))) throw new Error('The reply connection returned an invalid result.');
+        (replyId !== null && (!row || !uuid.test(replyId)))) throw Object.assign(new Error('The reply connection returned an invalid result.'), {code: 'SJN_REPLY_INVALID_RESPONSE'});
     return {domain, replyId};
   }
 
