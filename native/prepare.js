@@ -32,6 +32,7 @@ function prepare(root){
  source=source.replace(anchor,'require("./workflow/routes").mount(app,{q,pool});\n'+anchor);
  // Keep native app.listen and its scheduled renewal startup/hourly checks intact.
  // Production has no staging guard, test-account route, fixture loader or provider.
+ source=require('../enterprise/install-overview').install(source);
  const ast=parse(source,{ecmaVersion:'latest'});
  const listeners=ast.body.filter(n=>n.type==='ExpressionStatement'&&n.expression.type==='CallExpression'&&n.expression.callee.type==='MemberExpression'&&n.expression.callee.object.name==='app'&&n.expression.callee.property.name==='listen');
  if(listeners.length!==1)throw Error('Native listener boundary changed.');

@@ -10,7 +10,23 @@ function mount(app,{q,pool,providers={}}){
  require('./native-onboarding').guard(app,{q});
  const handle=fn=>async(req,res,next)=>{try{res.set('Cache-Control','private, no-store');await fn(req,res,next);}catch(e){if(!e.status)console.error('Workflow request failed:',e.code||e.message);res.status(e.status||500).send(view.h(e.status?e.message:'Unable to load this workspace. Please try again.'));}};
  const show=(title,render,explicit)=>handle(async(req,res)=>{const s=await access(req,q,explicit?req.params.id:undefined),d=await data.load(q,s);if(req.query.stage&&!data.stages.includes(req.query.stage))throw fail('Unknown stage.',400);if(req.query.view&&!['all','mine'].includes(req.query.view))throw fail('Unknown work view.',400);res.send(view.page(s,title,render(s,d,req.query,token(req))));});
- app.get('/org-organization/:id',show('Overview',view.overview,true));
+ app.get('/org-organization/:id',handle(async(req,res,next)=>{
+  const s=await access(req,q,req.params.id);
+  if(req.query.view&&!['all','mine'].includes(req.query.view))throw fail('Unknown work view.',400);
+  if(req.query.stage&&!data.stages.includes(req.query.stage))throw fail('Unknown stage.',400);
+  const d=await data.load(q,s);
+  const csrf=token(req);
+  const portal=require('../enterprise/portal');
+  if(!portal.enabled(s))return res.send(view.page(s,'Overview',view.overview(s,d,req.query,csrf)));
+  const sections=require('../enterprise/overview').sections(s,d,req.query,new Date(),csrf);
+  res.locals.reviewedOverviewScope=s;
+  const send=res.send;
+  res.send=function(body){
+   if(res.statusCode<400&&typeof body==='string'&&/<html[\s>]/i.test(body))body=portal.renderOverview(body,s,req.query,sections);
+   return send.call(this,body);
+  };
+  return next();
+ }));
  app.get('/org-sponsors',show('Sponsors & Pipeline',view.pipeline));
  app.get('/org-sponsors/:id',handle(async(req,res)=>{const s=await access(req,q),d=await data.load(q,s),a=d.advertisers.find(a=>Number(a.id)===id(req.params.id));if(!a)throw fail('Sponsor not found in your permitted locations.',404);if(req.query.task&&!d.tasks.some(t=>Number(t.id)===id(req.query.task)&&t.advertiser_id===a.id))throw fail('Follow-up not found.',404);if(req.query.opportunity&&!d.opportunities.some(o=>Number(o.id)===id(req.query.opportunity)&&o.advertiser_id===a.id))throw fail('Opportunity not found.',404);res.send(view.page(s,a.name,view.detail(s,d,a,req.query,token(req))));}));
  app.get('/org-workflow-settings',show('Workflow preferences',(s,d,query,t)=>view.preferences(s,d,t)));
@@ -18,7 +34,13 @@ function mount(app,{q,pool,providers={}}){
  const result=await query(`INSERT INTO organization_workflow_settings(organization_id,crm_enabled,updated_by) SELECT $1,$2,$3 WHERE $4::int=0 ON CONFLICT DO NOTHING RETURNING version`,[s.organizationId,enabled,s.actor,version]);
  const updated=version===0?result:await query('UPDATE organization_workflow_settings SET crm_enabled=$1,version=version+1,updated_by=$2,updated_at=now() WHERE organization_id=$3 AND version=$4 RETURNING version',[enabled,s.actor,s.organizationId,version]);
  if(!updated.rows.length)throw fail('Preferences changed since this page opened. Reload before saving.',409);
- await query('INSERT INTO organization_workflow_settings_audit(organization_id,crm_enabled,version,updated_by) VALUES($1,$2,$3,$4)',[s.organizationId,enabled,updated.rows[0].version,s.actor]);return view.url(s,'/org-sponsors');});res.redirect(303,target);}));
+ await query('INSERT INTO organization_workflow_settings_audit(organization_id,crm_enabled,version,updated_by) VALUES($1,$2,$3,$4)',[s.organizationId,enabled,updated.rows[0].version,s.actor]);if(require('../enterprise/portal').enabled(s)&&req.body.crm_return_page==='overview'){
+  const params={};
+  if(['mine','all'].includes(req.body.return_view))params.view=req.body.return_view;
+  for(const k of ['from','to'])if(req.body['return_'+k]&&validDate(req.body['return_'+k]))params[k]=req.body['return_'+k];
+  return view.url(s,'/org-organization/'+s.organizationId,params);
+ }
+ return view.url(s,'/org-sponsors');});res.redirect(303,target);}));
  for(const kind of ['opportunity','task'])app.post('/org-workflow/'+kind+'/:id',handle(async(req,res)=>{checkToken(req);const target=await transaction(pool,async query=>{const s=await access(req,query);if(!s.canEdit)throw fail('Your account has read-only access.');const d=await data.load(query,s);if(!d.settings.crm_enabled)throw fail('CRM is off for this organization.',409);const rows=kind==='opportunity'?d.opportunities:d.tasks,r=rows.find(x=>Number(x.id)===id(req.params.id));if(!r)throw fail('Record not found in your permitted locations.',404);if(String(req.body.version)!==r.version)throw fail('This record changed since you opened it. Reload before saving.',409);
  let result,description;
  if(kind==='opportunity'){
