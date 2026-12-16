@@ -2,6 +2,10 @@
 
 async function migrate() {
   if (process.env.SJN_EMAIL_PILOT !== 'enabled') return;
+  const pilot = require('../workflow/sjn-email-pilot');
+  const config = pilot.settings(process.env);
+  if (!config) throw Error('SJN pilot configuration is incomplete.');
+  await pilot.create(config).checkReply();
   const {Pool} = require('pg');
   const pool = new Pool(require('../native/start').configuration(process.env));
   try {
@@ -9,6 +13,7 @@ async function migrate() {
       organization_id integer PRIMARY KEY REFERENCES organizations(id) CHECK (organization_id = 23),
       requested_by integer NOT NULL REFERENCES users(id),
       reply_token text UNIQUE NOT NULL CHECK (reply_token ~ '^[a-f0-9]{48}$'),
+      reply_domain text NOT NULL CHECK (reply_domain ~ '^[a-z0-9-]{1,63}[.]resend[.]app$'),
       requested_at timestamptz NOT NULL DEFAULT clock_timestamp(),
       initial_id uuid UNIQUE,
       initial_state text NOT NULL DEFAULT 'sending' CHECK (initial_state IN ('sending','sent','unconfirmed')),
@@ -18,6 +23,7 @@ async function migrate() {
       reply_id uuid UNIQUE,
       replied_at timestamptz
     )`);
+    await pool.query('SELECT reply_domain, initial_state, follow_up_at FROM organization_sjn_email_pilot LIMIT 0');
   } finally {
     await pool.end();
   }
