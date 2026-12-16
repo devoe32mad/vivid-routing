@@ -12,34 +12,36 @@ const relayUrl = 'https://native-invitation-test-private-review.up.railway.app/_
 const marketplace = 'https://vivid-routing-production.up.railway.app/advertise/saint-john-neumann-high-school-23';
 const approvedUrls = new Set([marketplace, ...[24, 20, 25].map(id => `${marketplace}/location/44/opportunity/${id}`)]);
 const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
+const receivingDomain = /^[a-z0-9-]{1,63}\.resend\.app$/;
 
 function settings(env) {
   if (env.SJN_EMAIL_PILOT !== 'enabled' || env.VIVID_NATIVE_WORKFLOW !== 'production-v1') return null;
   const {SJN_EMAIL_PILOT_SUBJECT: subject, SJN_EMAIL_PILOT_BODY: body,
-    SJN_EMAIL_PILOT_RELAY_KEY: relayKey, SJN_EMAIL_PILOT_REPLY_DOMAIN: replyDomain,
+    SJN_EMAIL_PILOT_RELAY_KEY: relayKey,
     RESEND_API_KEY: sendKey} = env;
   if (!subject || subject.length > 200 || /[\r\n]/.test(subject) || !body || body.length > 15000 ||
-      !/^[a-f0-9]{64}$/.test(relayKey || '') || !/^[a-z0-9-]+\.resend\.app$/.test(replyDomain || '') ||
+      !/^[a-f0-9]{64}$/.test(relayKey || '') ||
       !/^re_[A-Za-z0-9_-]+$/.test(sendKey || '')) return null;
   const links = body.match(/https:\/\/[^\s]+/g) || [];
   if (links.length !== approvedUrls.size || new Set(links).size !== approvedUrls.size || links.some(link => !approvedUrls.has(link))) return null;
-  return {subject, body, relayKey, replyDomain, sendKey};
+  return {subject, body, relayKey, sendKey};
 }
 
 const html = body => h(body).replace(/https:\/\/[^\s]+/g, link => `<a href="${link}">${link}</a>`).replace(/\n/g, '<br>');
 
 function create(config, fetcher = fetch) {
-  const replyAddress = token => `sjn-${token}@${config.replyDomain}`;
+  const replyAddress = row => `sjn-${row.reply_token}@${row.reply_domain}`;
   async function checkReply(row) {
     const response = await fetcher(relayUrl, {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12000),
       headers: {'content-type': 'application/json', authorization: `Bearer ${config.relayKey}`},
-      body: JSON.stringify(row ? {address: replyAddress(row.reply_token), since: row.requested_at} : {ready: true})
+      body: JSON.stringify(row ? {address: replyAddress(row), since: row.requested_at} : {ready: true})
     });
     if (!response.ok) throw new Error('The reply connection is unavailable.');
     const {ready, replyId, domain} = await response.json();
-    if (ready !== true || domain !== config.replyDomain || (replyId !== null && !uuid.test(replyId))) throw new Error('The reply connection returned an invalid result.');
-    return replyId;
+    if (ready !== true || !receivingDomain.test(domain || '') || (row && domain !== row.reply_domain) ||
+        (replyId !== null && (!row || !uuid.test(replyId)))) throw new Error('The reply connection returned an invalid result.');
+    return {domain, replyId};
   }
 
   async function send(row, followUp) {
@@ -49,7 +51,7 @@ function create(config, fetcher = fetch) {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000),
       headers: {authorization: `Bearer ${config.sendKey}`, 'content-type': 'application/json',
         'Idempotency-Key': `vivid-sjn-pilot/${row.reply_token}/${followUp ? 'follow-up' : 'initial'}`},
-      body: JSON.stringify({from, to: [recipient], reply_to: replyAddress(row.reply_token), subject, text: body, html: html(body)})
+      body: JSON.stringify({from, to: [recipient], reply_to: replyAddress(row), subject, text: body, html: html(body)})
     });
     if (!response.ok) throw new Error('The provider did not accept the test email.');
     const {id} = await response.json();
@@ -84,9 +86,9 @@ function mount(app, {q, token, checkToken, config}) {
 
   app.post(path, route(async (req, res, s) => {
     checkToken(req);
-    await mail.checkReply();
-    const row = (await q(`INSERT INTO organization_sjn_email_pilot (organization_id,requested_by,reply_token)
-      VALUES ($1,$2,$3) ON CONFLICT (organization_id) DO NOTHING RETURNING *`, [organizationId, s.actor, randomBytes(24).toString('hex')])).rows[0];
+    const {domain} = await mail.checkReply();
+    const row = (await q(`INSERT INTO organization_sjn_email_pilot (organization_id,requested_by,reply_token,reply_domain)
+      VALUES ($1,$2,$3,$4) ON CONFLICT (organization_id) DO NOTHING RETURNING *`, [organizationId, s.actor, randomBytes(24).toString('hex'), domain])).rows[0];
     if (row) {
       let id;
       try {
@@ -108,7 +110,7 @@ function mount(app, {q, token, checkToken, config}) {
     try {
       const row = await read();
       if (row?.follow_up_state !== 'pending') return;
-      const replyId = await mail.checkReply(row);
+      const {replyId} = await mail.checkReply(row);
       if (replyId) {
         await q(`UPDATE organization_sjn_email_pilot SET follow_up_state='stopped',reply_id=$2,replied_at=clock_timestamp()
           WHERE organization_id=$1 AND follow_up_state='pending'`, [organizationId, replyId]);
