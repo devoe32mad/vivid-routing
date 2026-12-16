@@ -3,11 +3,12 @@
 async function migrate() {
   if (process.env.SJN_EMAIL_PILOT !== 'enabled') return;
   const pilot = require('../workflow/sjn-email-pilot');
-  const config = pilot.settings(process.env);
-  if (!config) throw Error('SJN pilot configuration is incomplete.');
+  const config = pilot.settings(process.env, true);
   await pilot.create(config).checkReply();
   const {Pool} = require('pg');
-  const pool = new Pool(require('../native/start').configuration(process.env));
+  require('../native/start').configuration(process.env);
+  const migration = require('./workflow-job').configuration({...process.env, VIVID_WORKFLOW_MIGRATION: 'apply'});
+  const pool = new Pool(migration.pool);
   try {
     await pool.query(`CREATE TABLE IF NOT EXISTS organization_sjn_email_pilot (
       organization_id integer PRIMARY KEY REFERENCES organizations(id) CHECK (organization_id = 23),
