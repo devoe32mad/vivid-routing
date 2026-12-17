@@ -28,8 +28,11 @@ function companyProvider(s,providers,env=process.env) {
   if (!s.sponsorDiscovery || s.dataset!=='live') return null;
   if (env.APOLLO_COMPANY_SEARCH_KEY) return apollo({key:env.APOLLO_COMPANY_SEARCH_KEY,limit:5});
   if (!/^[a-f0-9]{64}$/.test(env.VIVID_COMPANY_SEARCH_SERVICE_KEY||'')) return null;
+  let endpoint;
+  try { endpoint=new URL(env.VIVID_COMPANY_SEARCH_URL); } catch { return null; }
+  if (endpoint.protocol!=='https:' || endpoint.username || endpoint.password || endpoint.search || endpoint.hash) return null;
   return {name:'apollo',mode:'live',limit:5,async search({keywords,location}) {
-    const response=await fetch('https://private-vivid-portal-private-review.up.railway.app/integrations/v1/company-search',{
+    const response=await fetch(endpoint,{
       method:'POST',redirect:'error',signal:AbortSignal.timeout(25000),
       headers:{'content-type':'application/json',authorization:'Bearer '+env.VIVID_COMPANY_SEARCH_SERVICE_KEY},
       body:JSON.stringify({keywords,location})
@@ -38,4 +41,20 @@ function companyProvider(s,providers,env=process.env) {
     return apolloCompanies(await response.json()).slice(0,5);
   }};
 }
-module.exports={searchAddress,formDefaults,companyProvider};
+async function contactsForWebsite(website,env=process.env,fetcher=fetch) {
+  const provider=companyProvider({dataset:'live',sponsorDiscovery:true},{},env);
+  if(!provider)throw fail('Apollo contact lookup is unavailable.',503);
+  let domain;
+  try {domain=new URL(website).hostname.toLowerCase().replace(/^www\./,'');}catch{}
+  if(!domain||!/^([a-z0-9-]+\.)+[a-z]{2,}$/.test(domain))throw fail('No business website is recorded for this prospect.',400);
+  const direct=Boolean(env.APOLLO_COMPANY_SEARCH_KEY);
+  const url=direct?'https://api.apollo.io/api/v1/mixed_people/api_search':env.VIVID_COMPANY_SEARCH_URL;
+  const headers=direct?{'x-api-key':env.APOLLO_COMPANY_SEARCH_KEY}:{authorization:'Bearer '+env.VIVID_COMPANY_SEARCH_SERVICE_KEY};
+  const body=direct?{q_organization_domains_list:[domain],person_titles:['owner','general manager','marketing director','community relations'],page:1,per_page:5}:{lookup:'contacts',domain};
+  const response=await fetcher(url,{method:'POST',redirect:'error',signal:AbortSignal.timeout(20000),headers:{...headers,'content-type':'application/json'},body:JSON.stringify(body)});
+  if(!response.ok)throw fail(response.status===403?'Apollo requires People Search access for this lookup.':'Apollo contact lookup is unavailable. Try again later.',response.status===429?429:502);
+  const result=await response.json();
+  if(!Array.isArray(result.people))throw fail('Apollo returned an incomplete contact response.',502);
+  return result.people.slice(0,5).map(p=>direct?{name:[p.first_name,p.last_name||p.last_name_obfuscated].filter(Boolean).join(' '),title:p.title,organization:p.organization?.name}:p).filter(p=>p.name&&p.title&&p.organization);
+}
+module.exports={searchAddress,formDefaults,companyProvider,contactsForWebsite};

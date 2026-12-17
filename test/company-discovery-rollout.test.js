@@ -35,3 +35,24 @@ test('advertiser boxes count recorded categories and drill down into permitted a
   assert.match(result.html,/Advertisers by business type/);assert.match(result.html,/Pizza restaurants/);assert.deepEqual(result.rows,[rows[0]]);
   assert.deepEqual((await portfolio(q,s,{category:'__unclassified__'},rows)).rows,[rows[1]]);
 });
+test('a newly onboarded organization uses its own address, category and radius',async()=>{
+  const directory=require('../workflow/local-directory');
+  const address='10 Main Street, Toledo, OH';
+  const c=directory.criteria('physicians within 5 miles',10,address);
+  const queries=[];
+  const fetcher=async(url,options)=>{
+    queries.push(String(url));
+    if(String(url).includes('census.gov')){
+      assert.equal(new URL(url).searchParams.get('address'),address);
+      return Response.json({result:{addressMatches:[{coordinates:{x:-83.55,y:41.65}}]}});
+    }
+    const query=options.body.get('data');
+    assert.match(query,/around:8047,41.65,-83.55/);
+    assert.match(query,/amenity"="doctors/);
+    const place={type:'node',id:1,lat:41.65,lon:-83.55,tags:{name:'Local practice','addr:street':'Main Street','addr:housenumber':'11'}};
+    return Response.json({elements:[place,{...place,id:2,lat:42,tags:{...place.tags,name:'Outside search'}}]});
+  };
+  const hits=await directory.search(c,fetcher);
+  assert.equal(queries.length,2);
+  assert.deepEqual(hits.map(r=>[r.facts.name,r.facts.address,r.facts.miles]),[['Local practice','11 Main Street',0]]);
+});

@@ -64,7 +64,7 @@ async function portfolio(q,s,query,rows) {
   const target=extra=>url(s,'/org-advertisers',{...(query.from?{from:query.from}:{}),...(query.to?{to:query.to}:{}),...extra})+'#advertiser-list';
   const cards=types.map(c=>`<a class="adv-type-card${key===c.key?' adv-type-selected':''}" data-business-type="${h(c.key)}" href="${h(target({category:c.key}))}"${key===c.key?' aria-current="page"':''}><span>${h(c.label)}</span><strong>${c.count}</strong><small>Linked advertiser${c.count===1?'':'s'}</small><b>View advertisers →</b></a>`).join('');
   const html=`<style>${css}</style><section class="adv-types" aria-label="Advertisers by business type"><div class="adv-type-heading"><div><h2>Advertisers by business type</h2><p>Select a business type to see its advertisers.</p></div><a href="${h(target({all:'1'}))}">View all advertisers →</a></div><div class="adv-type-grid">${cards}</div></section>`;
-  return {html,rows:key?mapped.filter(r=>typeFor(r.category).key===key).map(r=>r.row):showAll?rows:[],showList:Boolean(key||showAll)};
+  return {html,allUrl:target({all:'1'}),rows:key?mapped.filter(r=>typeFor(r.category).key===key).map(r=>r.row):showAll?rows:[],showList:Boolean(key||showAll)};
 }
 function install(source) {
   const start=source.indexOf('app.get(\n  "/org-advertisers",'),end=source.indexOf('\napp.',start+8);
@@ -76,6 +76,7 @@ function install(source) {
       const reviewedTypes=(organization.discovery_enabled || require('./enterprise/portal').enabled({dataset:'live',organizationId:targetId})) && !req.session.ccpsReview && !req.session.hfhsReview && !req.session.rubberWorldReview;
       const portfolio=reviewedTypes ? await require('./enterprise/advertiser-types').portfolio(q,await require('./workflow/access').access(req,q),req.query,advertisers) : null;
       const advertiserCards = (portfolio?portfolio.rows:advertisers).map`);
+  change('"#advertiser-list"', 'portfolio?.allUrl || "#advertiser-list"');
   change('<div\n  id="advertiser-list"', '${portfolio?.html||""}<div id="advertiser-list-results"${portfolio&&!portfolio.showList?\' hidden\':\'\'}><div\n  id="advertiser-list"');
   const after=route.indexOf('${advertiserCards ||');
   const boundary=route.indexOf('</div>',route.indexOf('`}',after)+2);
