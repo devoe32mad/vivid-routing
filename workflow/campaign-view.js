@@ -7,6 +7,7 @@ const card=(title,details,href,cta)=>`<a class="wf-card" href="${h(href)}"><h3>$
 const steps=n=>`<nav aria-label="Campaign steps" class="wf-grid">${['Choose inventory','Choose sponsor','Prepare outreach','Review & save'].map((t,k)=>`<span class="wf-card" ${k+1===n?'aria-current="step"':''}>${k+1}. ${h(t)}</span>`).join('')}</nav>`;
 function list(s,d,query,testPath){const selected=query.inventory_id?d.inventory.find(i=>String(i.id)===String(query.inventory_id)):null;
  let b=`<p class="wf-nav"><a href="${h(url(s,'/org-sponsors'))}">Sponsors & Pipeline →</a><a href="${h(url(s,'/org-campaign-builder-requests'))}">Existing campaign briefs →</a></p>`+steps(selected?2:1);
+ if(s.sponsorDiscovery)b+='<p><a class="wf-button" href="'+h(url(s,'/org-funding'))+'">Find funding</a></p>';
  const plans=d.plans.map(p=>{const i=d.inventory.find(x=>x.id===p.inventory_id),a=d.advertisers.find(x=>x.id===p.advertiser_id);return card(a?.name||'Sponsor',`${i?.title||'Placement'} · ${p.status}`,url(s,'/org-campaign-plans/'+p.id),'Resume plan');}).join('');
  if(plans)b+=`<section><h2>Saved plans</h2><div class="wf-grid">${plans}</div></section>`;
  if(!selected)b+=`<section><h2>Choose inventory</h2><p>Choose an available placement to begin a sponsor plan.</p><div class="wf-grid">${d.inventory.filter(store.available).map(i=>card(i.title,`${i.location_name} · ${price(i.price)} ${i.pricing_unit||''}`,url(s,'/org-campaign-builder',{inventory_id:i.id}),'Choose placement')).join('')||'<p>No available inventory in your permitted locations.</p>'}</div></section>`;

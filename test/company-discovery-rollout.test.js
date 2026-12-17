@@ -22,11 +22,11 @@ test('SJN and new organizations inherit discovery while existing organizations r
     assert.equal(searchAddress('123 Main Street',{}).market,'');
   }finally{await db.close();}
 });
-test('only the authorized live scope obtains the five-company provider',()=>{
+test('only the authorized live scope obtains the 25-company provider',()=>{
   const env={APOLLO_COMPANY_SEARCH_KEY:'synthetic'};
   assert.equal(companyProvider({dataset:'live',sponsorDiscovery:false},{},env),null);
   assert.equal(companyProvider({dataset:'demo',sponsorDiscovery:true},{},env),null);
-  assert.equal(companyProvider({dataset:'live',sponsorDiscovery:true},{},env).limit,5);
+  assert.equal(companyProvider({dataset:'live',sponsorDiscovery:true},{},env).limit,25);
 });
 test('advertiser boxes count recorded categories and drill down into permitted advertiser rows',async()=>{
   const s={organizationId:23,locationIds:[44]},rows=[{advertiser_id:1},{advertiser_id:2}];

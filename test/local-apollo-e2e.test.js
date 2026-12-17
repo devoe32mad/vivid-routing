@@ -7,7 +7,7 @@ const root=path.resolve(__dirname,'..'),load=createRequire(path.join(root,'packa
 test('SJN-style reviewed workflow on a disposable database',async t=>{
  const db=new PGlite(),stores=[];
  const realFetch=global.fetch;
- const keys=['STAGING_QA_PASSWORD','SESSION_SECRET','RESEND_API_KEY','NODE_ENV','NATIVE_TEST_COMPOSITION','APOLLO_COMPANY_SEARCH_KEY','VIVID_REVIEWED_LAYOUT_ORGS','BASE_URL'];
+ const keys=['STAGING_QA_PASSWORD','SESSION_SECRET','RESEND_API_KEY','NODE_ENV','NATIVE_TEST_COMPOSITION','APOLLO_COMPANY_SEARCH_KEY','VIVID_COMPANY_SEARCH_URL','VIVID_COMPANY_SEARCH_SERVICE_KEY','VIVID_REVIEWED_LAYOUT_ORGS','BASE_URL'];
  const previous=Object.fromEntries(keys.map(k=>[k,process.env[k]]));
  const password='disposable-native-role-check-'.repeat(3);
  Object.assign(process.env,{STAGING_QA_PASSWORD:password,SESSION_SECRET:password,RESEND_API_KEY:'re_synthetic_disabled',NODE_ENV:'production',NATIVE_TEST_COMPOSITION:'production'});
@@ -30,12 +30,28 @@ test('SJN-style reviewed workflow on a disposable database',async t=>{
   const existingInventory=(await q("INSERT INTO organization_opportunities(organization_id,space_id,title,price,status,is_active) VALUES($1,$2,'Existing contracted placement',2500,'Sold',true) RETURNING id",[f.org,f.loc])).rows[0].id;
   await q("INSERT INTO contracts(organization_id,advertiser_id,location_id,opportunity_id,contract_name,total_contract_value,status,start_date,end_date) VALUES($1,$2,$3,$4,'Existing synthetic contract',2500,'Active','2026-12-01','2027-11-30')",[f.org,f.sponsorIds[0],f.loc,existingInventory]);
   await load('./migration/sponsor-discovery').apply(client);
+  await load('./workflow/sponsor-queue').install(client);
+  await load('./workflow/funding-search').install(client);
   await q("UPDATE organizations SET sponsor_discovery_enabled=true,sponsor_discovery_address='3000 53rd St SW, Naples, FL 34116' WHERE id=$1",[f.org]);
   process.env.APOLLO_COMPANY_SEARCH_KEY='synthetic-only';
+  process.env.VIVID_COMPANY_SEARCH_URL='https://research.example.invalid/integrations/v1/company-search';
+  process.env.VIVID_COMPANY_SEARCH_SERVICE_KEY='d'.repeat(64);
+  let fundingCalls=0;
   global.fetch=async(url,opts)=>{
+   if(String(url)==='https://api.grants.gov/v1/api/search2'){
+     fundingCalls++;
+     const b=JSON.parse(opts.body);assert.deepEqual(b,{keyword:'STEM',oppStatuses:'posted|forecasted',rows:25,startRecordNum:0});
+     return Response.json({errorcode:0,data:{oppHits:[{id:'100',title:'Federal STEM program',agencyName:'Agency',oppStatus:'posted',closeDate:'06/20/2099'},{id:'100',title:'Duplicate record',oppStatus:'posted'},{id:'101',title:'Expired record',oppStatus:'posted',closeDate:'12/01/2000'},{id:'102',title:'Next round',oppStatus:'forecasted'},{id:'103',title:'Archived notice',oppStatus:'archived'}]}});
+   }
+   if(String(url)==='https://research.example.invalid/integrations/v1/funding-search'){
+     fundingCalls++;
+     const {market,level,project}=JSON.parse(opts.body);assert.equal(market,'Naples, FL');assert.equal(opts.headers.authorization,'Bearer '+process.env.VIVID_COMPANY_SEARCH_SERVICE_KEY);
+     if(project==='unavailable')return new Response('',{status:503});
+     return Response.json({programs:[{title:level+' arts grant',funder:'Test agency',status:'unconfirmed',url:'https://agency.example.org/grants/arts',eligibility:'Confirm school status',summary:'Arts education',amount:'',deadline:''}]});
+   }
    if(String(url)==='https://api.apollo.io/api/v1/mixed_companies/search'){
-     const b=JSON.parse(opts.body);assert.deepEqual(b,{q_organization_keyword_tags:['restaurant'],organization_locations:['Naples, FL'],page:1,per_page:5});
-     return Response.json({organizations:Array.from({length:5},(_,n)=>({id:'qa-org-'+n,name:'Mock business '+n,city:'Naples',state:'FL',industry:'Restaurant'})),accounts:[]});
+     const b=JSON.parse(opts.body);assert.deepEqual(b,{q_organization_keyword_tags:['restaurant'],organization_locations:['Naples, FL'],page:1,per_page:25});
+     return Response.json({organizations:Array.from({length:25},(_,n)=>({id:'qa-org-'+n,name:'Mock business '+n,city:'Naples',state:'FL',industry:'Restaurant'})),accounts:[]});
    }
    assert.match(String(url),/^http:\/\/127\.0\.0\.1:/);return realFetch(url,opts);
   };
@@ -60,28 +76,54 @@ test('SJN-style reviewed workflow on a disposable database',async t=>{
  const fields=body=>Object.fromEntries([...body.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)"/g)].map(m=>[m[1],m[2]]));
  const html=async(route,cookie=own)=>{const r=await request(route,cookie);const body=await r.text();assert.equal(r.status,200,route+': '+body.slice(0,180));return body;};
  const count=async(table,where='')=>Number((await q('SELECT count(*) AS n FROM '+table+' '+where)).rows[0].n);
- await t.test('discovery prefills the organization address and persists five companies for review in provider order',async()=>{
+ await t.test('funding uses saved geography, scopes saved results, handles outages, and reuses repeated searches',async()=>{
+   const link='/org-funding'+baseQuery+'&location_id='+f.loc;
+   const initial=await html(link);assert.match(initial,/Find funding/);assert.match(initial,/3000 53rd St SW/);
+   const csrf=fields(initial).csrf;
+   assert.equal((await request(link,own,{level:'local',project:'STEM'})).status,403);
+   assert.equal((await request('/org-funding'+baseQuery+'&location_id='+f.foreignLoc,own)).status,403);
+   const reader=cookies['reader-a'],readToken=fields(await html('/org-sponsor-discovery'+baseQuery+'&inventory_id='+f.inventory,reader)).csrf;
+   assert.equal((await request(link,reader,{csrf:readToken,level:'local',project:'STEM'})).status,403);
+   for(const level of ['local','state','federal']){
+     const input={csrf,level,project:level==='federal'?'STEM':'arts',applicant:'Private school'};
+     const r=await request(link,own,input);assert.equal(r.status,303,await r.text());
+     const page=await html(r.headers.get('location'));
+     if(level==='federal'){assert.match(page,/Federal STEM program/);assert.match(page,/Next round/);assert.doesNotMatch(page,/Duplicate record|Expired record|Archived notice/);}
+     else{assert.match(page,new RegExp(level+' arts grant'));assert.match(page,/Confirm school status/);}
+     const before=fundingCalls;await request(link,own,input);assert.equal(fundingCalls,before);
+   }
+   assert.equal(fundingCalls,3);
+   const failed=await request(link,own,{csrf,level:'state',project:'unavailable'});
+   assert.match(await html(failed.headers.get('location')),/could not complete this search/);
+   const foreign=await request('/org-funding?organization_id='+f.foreignOrg,own);assert.equal(foreign.status,403);
+   assert.equal(await count('organization_funding_searches'),4);
+   await q("UPDATE spaces SET city='Toledo',state='OH' WHERE id=$1",[f.hiddenLoc]);
+   const second=await html('/org-funding'+baseQuery+'&location_id='+f.hiddenLoc);
+   assert.match(second,/Toledo, OH/);assert.doesNotMatch(second,/Collier County|Federal STEM program|local arts grant/);
+   assert.equal((await request('/org-funding'+baseQuery+'&location_id='+f.hiddenLoc,cookies['manager-a'])).status,403);
+ });
+ await t.test('discovery prefills the organization address and persists 25 companies for review in provider order',async()=>{
   const route='/org-sponsor-discovery'+baseQuery+'&inventory_id='+f.inventory;
-  const form=await html(route);assert.match(form,/3000 53rd St SW/);assert.match(form,/value="Naples, FL"/);assert.match(form,/Find 5 companies/);
+  const form=await html(route);assert.match(form,/3000 53rd St SW/);assert.match(form,/value="Naples, FL"/);assert.match(form,/Find up to 25 companies/);
   const before=await count('advertisers'), plans=await count('organization_campaign_plans');
   const r=await request('/org-sponsor-searches'+baseQuery,own,{...fields(form),keywords:'restaurant',search_location:'Naples, FL',confirm_search:'yes'});
   assert.equal(r.status,303,await r.text());
-  const result=await html(r.headers.get('location'));assert.match(result,/5 companies/);
+  const result=await html(r.headers.get('location'));assert.match(result,/25 companies/);
   assert.ok(result.indexOf('Mock business 0')<result.indexOf('Mock business 4'));
-  assert.equal(await count('organization_sponsor_candidates'),5);
+  assert.equal(await count('organization_sponsor_candidates'),25);
   assert.equal(await count('advertisers'),before);assert.equal(await count('organization_campaign_plans'),plans);
  });
- await t.test('reviews local search around the saved campus, then returns five unique practices without outreach',async()=>{
+ await t.test('reviews local search around the saved campus, then returns 25 unique practices without outreach',async()=>{
   const route='/org-sponsor-discovery'+baseQuery+'&inventory_id='+f.inventory;
   const preview=await html(route+'&local_request=dentists%20within%2010%20miles&radius=20');
   assert.match(preview,/Dentists<\/strong> within 10 miles of 3000 53rd St SW/);
-  const form=preview.match(/<form method="post"[^>]*>[\s\S]*?Find 5 nearby businesses<\/button><\/form>/)[0];
+  const form=preview.match(/<form method="post"[^>]*>[\s\S]*?Find up to 25 nearby businesses<\/button><\/form>/)[0];
   const before=await count('advertisers'),plans=await count('organization_campaign_plans');
   const reply=await request('/org-sponsor-searches'+baseQuery,own,fields(form));
   assert.equal(reply.status,303,await reply.text());
   const page=await html(reply.headers.get('location'));
-  assert.match(page,/Caring Dentistry of Naples/i);assert.match(page,/4983 Golden Gate Pkwy/);assert.match(page,/0.6 mi/);assert.match(page,/5 companies/);
-  assert.equal(await count('organization_sponsor_candidates',"WHERE provider='local-directory'"),5);
+  assert.match(page,/Caring Dentistry of Naples/i);assert.match(page,/4983 Golden Gate Pkwy/);assert.match(page,/0.6 mi/);assert.match(page,/25 companies/);
+  assert.equal(await count('organization_sponsor_candidates',"WHERE provider='local-directory'"),25);
   assert.equal(await count('advertisers'),before);assert.equal(await count('organization_campaign_plans'),plans);
  });
  await t.test('reviewed Advertisers uses business type boxes, including empty categories and scoped drilldown',async()=>{
@@ -138,6 +180,52 @@ test('SJN-style reviewed workflow on a disposable database',async t=>{
   assert.equal(urls(plan.email_body).length,3);assert.deepEqual(plan.inventory_snapshot.placement_options.map(x=>x.inventory_id),[placementIds[0]]);assert.match(plan.email_body,/^My custom introduction/);
   assert.equal(await count('advertiser_relationship_tasks'),tasks);assert.equal(await count('advertiser_sales_opportunities'),ops);
   assert.equal(await count('organization_campaign_plans'),1);
+ });
+ await t.test('campus queue fills 25 ready, refills from reserve, and respects pause and placement scope',async()=>{
+  const queueApi='/org-sponsor-queue'+baseQuery;
+  const route='/org-sponsor-discovery'+baseQuery+'&inventory_id='+f.inventory;
+  const initial=await html(route);
+  const token=fields(initial).csrf;
+  const action=async(name,values={},cookie=own)=>request(queueApi,cookie,{csrf:token,inventory_id:f.inventory,action:name,...values});
+  const queue=load('./workflow/sponsor-queue'),k=[f.org,f.loc,'3000 53rd st sw, naples, fl 34116'];
+  const read=()=>queue.state(q,k);
+  const plans=await count('organization_campaign_plans'),sponsors=await count('advertisers');
+  assert.equal((await action('auto')).status,303);
+  let state=await read();assert.equal(state.ready.length,25);assert.equal(state.reserve,25);
+  const ids=state.ready.map(x=>x.provider_id);
+  assert.equal(new Set(ids).size,25);
+  assert.ok(state.ready.every(x=>x.facts.miles<=10&&x.facts.address));
+  assert.match(await html('/org-sponsor-discovery'+baseQuery+'&inventory_id='+placementIds[0]),/25 ready · 25 in reserve/);
+  assert.equal(((await html(route)).match(/data-queue-action="review"/g)||[]).length,25);
+  assert.equal((await action('check')).status,303);assert.deepEqual((await read()).ready.map(e=>e.provider_id),ids);
+  const review=await action('review',{provider_id:ids[0]});
+  assert.equal(review.status,303);assert.match(review.headers.get('location'),/org-sponsor-candidates\//);
+  assert.equal((await read()).ready.length,25);
+  assert.equal((await action('pause')).status,303);
+  assert.equal((await action('skip',{provider_id:ids[0]})).status,303);
+  assert.equal((await action('skip',{provider_id:ids[0]})).status,303);
+  assert.equal((await action('auto')).status,303);
+  state=await read();assert.equal(state.enabled,false);assert.equal(state.ready.length,24);assert.equal(state.reserve,25);
+  assert.equal((await action('resume')).status,303);
+  state=await read();assert.equal(state.ready.length,25);assert.equal(state.reserve,24);
+  assert.ok(!state.ready.some(x=>x.provider_id===ids[0]));
+  assert.equal((await action('review',{provider_id:ids[0]})).status,409);
+  const selected=await action('review',{provider_id:ids[1]});
+  const detail=await html(selected.headers.get('location'));
+  const enroll=await request(selected.headers.get('location').replace('?', '/enroll?'),own,
+    {...fields(detail),advertiser_id:'new',confirm_identity:'yes'});
+  assert.equal(enroll.status,303,await enroll.text());
+  state=await read();assert.equal(state.ready.length,25);assert.equal(state.reserve,23);
+  assert.ok(!state.ready.some(x=>x.provider_id===ids[1]));
+  // Consume reserve to just above the threshold, then exercise the actual next-refill action.
+  await q("UPDATE organization_sponsor_queue_entries SET status='skipped' WHERE position IN (SELECT position FROM organization_sponsor_queue_entries WHERE organization_id=$1 AND location_id=$2 AND status='reserve' ORDER BY position LIMIT 18)",[f.org,f.loc]);
+  assert.equal((await read()).reserve,5);
+  assert.equal((await action('skip',{provider_id:ids[2]})).status,303);
+  state=await read();assert.equal(state.ready.length,25);assert.equal(state.reserve,25);
+  assert.deepEqual((await q("SELECT count(*)::int AS n FROM organization_sponsor_queues WHERE organization_id<>$1",[f.org])).rows,[{n:0}]);
+  assert.equal(await count('advertisers'),sponsors+1);assert.equal(await count('organization_campaign_plans'),plans+1);
+  assert.equal((await action('check',{inventory_id:f.foreignInventory||-1})).status>=400,true);
+  // The remainder of this suite exercises independent native-workflow fixtures.
  });
  }finally{global.fetch=realFetch;if(server)await new Promise(resolve=>server.close(resolve));for(const store of stores)store.close();await db.close();for(const [k,v]of Object.entries(previous))if(v===undefined)delete process.env[k];else process.env[k]=v;}
 });

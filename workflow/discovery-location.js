@@ -18,27 +18,29 @@ function searchAddress(organizationAddress, campus) {
   // A street alone is not a headquarters market.
   return {address, market:/^\d/.test(market) ? '' : market};
 }
-async function formDefaults(q,s,placement) {
+async function formDefaults(q,s,placement,{campusFirst=false}={}) {
   const result=await q('SELECT o.sponsor_discovery_address, p.address,p.city,p.state,p.zip_code,p.location FROM organizations o JOIN spaces p ON p.organization_id=o.id WHERE o.id=$1 AND p.id=$2 AND p.id=ANY($3::int[])',[s.organizationId,placement.space_id,s.locationIds]);
   if(!result.rows[0])throw fail('Location is outside your permitted records.',404);
-  return searchAddress(result.rows[0].sponsor_discovery_address,result.rows[0]);
+  const row=result.rows[0];
+  if(campusFirst&&clean(row.city)&&clean(row.state))return searchAddress('',row);
+  return searchAddress(row.sponsor_discovery_address,row);
 }
 function companyProvider(s,providers,env=process.env) {
   if (providers.companies) return providers.companies; // Existing isolated test configuration.
   if (!s.sponsorDiscovery || s.dataset!=='live') return null;
-  if (env.APOLLO_COMPANY_SEARCH_KEY) return apollo({key:env.APOLLO_COMPANY_SEARCH_KEY,limit:5});
+  if (env.APOLLO_COMPANY_SEARCH_KEY) return apollo({key:env.APOLLO_COMPANY_SEARCH_KEY,limit:25});
   if (!/^[a-f0-9]{64}$/.test(env.VIVID_COMPANY_SEARCH_SERVICE_KEY||'')) return null;
   let endpoint;
   try { endpoint=new URL(env.VIVID_COMPANY_SEARCH_URL); } catch { return null; }
   if (endpoint.protocol!=='https:' || endpoint.username || endpoint.password || endpoint.search || endpoint.hash) return null;
-  return {name:'apollo',mode:'live',limit:5,async search({keywords,location}) {
+  return {name:'apollo',mode:'live',limit:25,async search({keywords,location}) {
     const response=await fetch(endpoint,{
       method:'POST',redirect:'error',signal:AbortSignal.timeout(25000),
       headers:{'content-type':'application/json',authorization:'Bearer '+env.VIVID_COMPANY_SEARCH_SERVICE_KEY},
-      body:JSON.stringify({keywords,location})
+      body:JSON.stringify({keywords,location,limit:25})
     });
     if(!response.ok)throw Error('Company search unavailable');
-    return apolloCompanies(await response.json()).slice(0,5);
+    return apolloCompanies(await response.json()).slice(0,25);
   }};
 }
 async function contactsForWebsite(website,env=process.env,fetcher=fetch) {

@@ -30,7 +30,7 @@ function criteria(request, selectedRadius, address) {
   if (!keyword) throw fail('Enter the business type or name you want to find.',400);
   const text = normalized(keyword), kind = types.find(t=>t[1].test(text));
   const cuisine = kind?.[0]==='Restaurants' ? text.match(cuisines)?.[0] : undefined;
-  return {keywords:keyword,category:kind?.[0] || '',cuisine:cuisine || '',location:address,radius,limit:5};
+  return {keywords:keyword,category:kind?.[0] || '',cuisine:cuisine || '',location:address,radius,limit:25};
 }
 function distanceMiles(origin, point) {
   const a = Math.sin((point.lat-origin.lat)*milesPerDegree/2)**2 +
@@ -56,9 +56,9 @@ async function center(address,fetcher) {
 }
 function indexedPlaces(c) {
   const kind=types.find(t=>t[0]===c.category);
-  return nearbyIndex().rows.filter(([,name,category])=>kind ?
+  return nearbyIndex().rows.filter(([,name,category])=>c.allLocal || (kind ?
     kind[2].test(category) && (!c.cuisine || category.includes(c.cuisine)) :
-    normalized(name).includes(normalized(c.keywords))).map(([id,name,category,street,city,state,zip,lat,lon,,website])=>({
+    normalized(name).includes(normalized(c.keywords)))).map(([id,name,category,street,city,state,zip,lat,lon,,website])=>({
       id,name,category,street,address:[street,city,state,zip].filter(Boolean).join(', '),lat,lon,website,
       source:'https://explore.overturemaps.org/?selected='+encodeURIComponent(id)
     }));
@@ -66,7 +66,7 @@ function indexedPlaces(c) {
 async function mappedPlaces(c,origin,fetcher) {
   const kind=types.find(t=>t[0]===c.category);
   const escapeRegex=s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
-  const filters=kind ? kind[3].map(v=>{const [k,value]=v.split('=');return '["'+k+'"="'+value+'"]'+(c.cuisine?'["cuisine"~"(^|;)'+c.cuisine+'(;|$)",i]':'');}) :
+  const filters=c.allLocal ? [...new Set(types.flatMap(t=>t[3]))].map(tag=>{const [key,value]=tag.split('=');return '["'+key+'"="'+value+'"]';}) : kind ? kind[3].map(v=>{const [k,value]=v.split('=');return '["'+k+'"="'+value+'"]'+(c.cuisine?'["cuisine"~"(^|;)'+c.cuisine+'(;|$)",i]':'');}) :
     ['["name"~'+JSON.stringify(escapeRegex(c.keywords))+',i]'];
   const around='(around:'+Math.ceil(c.radius*1609.344)+','+origin.lat+','+origin.lon+')';
   const query='[out:json][timeout:15];('+filters.map(f=>'nwr'+f+around+';').join('')+');out center;';
@@ -81,10 +81,10 @@ async function mappedPlaces(c,origin,fetcher) {
       website:t.website||t['contact:website'],source:'https://www.openstreetmap.org/'+e.type+'/'+e.id};
   });
 }
-async function search(c,fetcher=fetch) {
+async function search(c,fetcher=fetch,excludeIds=new Set()) {
   const origin=await center(c.location,fetcher),index=nearbyIndex();
   const indexedCategories=['Dentists','Physician practices','Restaurants','Pet stores'];
-  const covered=indexedCategories.includes(c.category) && distanceMiles(origin,naples)+c.radius <= index.radius && index.failed.length===0;
+  const covered=(c.allLocal || indexedCategories.includes(c.category)) && distanceMiles(origin,naples)+c.radius <= index.radius && index.failed.length===0;
   const places=covered?indexedPlaces(c):await mappedPlaces(c,origin,fetcher);
   const ranked=places.filter(p=>p.name&&p.street&&Number.isFinite(p.lat)&&Number.isFinite(p.lon))
     .map(p=>({...p,distance:distanceMiles(origin,p)})).filter(p=>p.distance<=c.radius)
@@ -97,7 +97,8 @@ async function search(c,fetcher=fetch) {
     if(/(^|\.)(facebook|instagram|google|square|wixsite|yelp|linktr)\./.test(domain))domain='';
     if(seenNames.has(name)||domain&&seenSites.has(domain))continue;
     seenNames.add(name);if(domain)seenSites.add(domain);
-    hits.push({provider_id:String(p.id),facts:{name:p.name,website:p.website||'',business_type:c.category||p.category,
+    if(excludeIds.has(String(p.id)))continue;
+    hits.push({provider_id:String(p.id),facts:{name:p.name,website:p.website||'',business_type:c.category||String(p.category||'').replace(/_/g,' '),
       address:p.address,miles:Math.round(p.distance*10)/10,source_url:p.source,
       description:covered?'Overture Maps directory · '+index.release:'© OpenStreetMap contributors'}});
     if(hits.length===c.limit)break;
@@ -105,6 +106,6 @@ async function search(c,fetcher=fetch) {
   return hits;
 }
 function provider(address) {
-  return {name:'local-directory',mode:'live',limit:5,criteria:body=>criteria(body.keywords,body.radius,address),search};
+  return {name:'local-directory',mode:'live',limit:25,criteria:body=>criteria(body.keywords,body.radius,address),search};
 }
 module.exports={criteria,search,provider};
