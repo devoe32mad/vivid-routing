@@ -10,14 +10,17 @@ const MIGRATIONS=Object.freeze([
 const FORBIDDEN=['vivid_synthetic_staging','vivid_staging_schema_migrations','pilot_workspace'];
 const NATIVE_TABLES=require('./read-only-audit').TABLES;
 
-async function signature(client,tables){
+async function signature(client,tables,{beforeSponsorResultOrder=false}={}){
  const columns=(await client.query(`SELECT table_name,column_name,ordinal_position,udt_name,is_nullable,column_default
  FROM information_schema.columns WHERE table_schema='public' AND table_name=ANY($1::text[]) ORDER BY table_name,ordinal_position`,[tables])).rows;
  const constraints=(await client.query(`SELECT c.relname AS table_name,k.conname,pg_get_constraintdef(k.oid) AS definition
  FROM pg_constraint k JOIN pg_class c ON c.oid=k.conrelid JOIN pg_namespace n ON n.oid=c.relnamespace
  WHERE n.nspname='public' AND c.relname=ANY($1::text[]) ORDER BY c.relname,k.conname`,[tables])).rows;
  const indexes=(await client.query(`SELECT tablename,indexname,indexdef FROM pg_indexes WHERE schemaname='public' AND tablename=ANY($1::text[]) ORDER BY tablename,indexname`,[tables])).rows;
- return hash(JSON.stringify({columns,constraints,indexes}));
+ // Reconstruct the pre-extension receipt only for the known additive column.
+ // Indexes and constraints remain part of both signatures.
+ const recordedColumns=beforeSponsorResultOrder?columns.filter(c=>!(c.table_name==='organization_sponsor_searches'&&c.column_name==='provider_ids')):columns;
+ return hash(JSON.stringify({columns:recordedColumns,constraints,indexes}));
 }
 async function inspect(client){
  const tables=new Set((await client.query("SELECT tablename FROM pg_tables WHERE schemaname='public'")).rows.map(r=>r.tablename));

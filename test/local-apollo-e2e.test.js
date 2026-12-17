@@ -80,7 +80,7 @@ test('SJN-style reviewed workflow on a disposable database',async t=>{
   const reply=await request('/org-sponsor-searches'+baseQuery,own,fields(form));
   assert.equal(reply.status,303,await reply.text());
   const page=await html(reply.headers.get('location'));
-  assert.match(page,/Caring Dentistry of Naples/);assert.match(page,/0.3 mi/);assert.match(page,/5 companies/);
+  assert.match(page,/Caring Dentistry of Naples/i);assert.match(page,/4983 Golden Gate Pkwy/);assert.match(page,/0.6 mi/);assert.match(page,/5 companies/);
   assert.equal(await count('organization_sponsor_candidates',"WHERE provider='local-directory'"),5);
   assert.equal(await count('advertisers'),before);assert.equal(await count('organization_campaign_plans'),plans);
  });

@@ -91,3 +91,19 @@ test('production composition retains native routes and renewal lifecycle without
  assert.equal(typeof require('../asset-bootstrap').wrapExpress,'function');
  assert.equal(typeof require('../mca-marketplace-concept').wrapExpress,'function');
 });
+
+test('upgrade an existing sponsor result-order column only when the original receipt matches',async()=>{
+ const f=await nativeFixture();
+ try{
+  await release.run(f.pool,{mode:'apply'});
+  const client={query:f.query};
+  const discovery=require('../migration/sponsor-discovery');
+  await discovery.apply(client); // Reproduce the interrupted upgrade on a disposable database.
+  await assert.rejects(release.run(f.pool),/schema or migration receipt changed/);
+  await discovery.applyForRelease(client);
+  assert.deepEqual((await release.run(f.pool)).pending,[]);
+  await discovery.applyForRelease(client);
+  await f.query('ALTER TABLE organization_sponsor_searches ADD COLUMN unexpected text');
+  await assert.rejects(discovery.applyForRelease(client),/outside this migration/);
+ }finally{await f.db.close();}
+});

@@ -3,3 +3,7 @@ Source: https://overturemaps.org/
 The import retains only records whose source licenses are CDLA-Permissive-2.0 or CC0-1.0.
 Individual data provider names are retained in field 10 of each row.
 License texts: https://cdla.dev/permissive-2-0/ and https://creativecommons.org/publicdomain/zero/1.0/
+
+Local directory corrections:
+2026-12-17. Caring Dentistry of Naples lists its current office at 4983 Golden Gate Pkwy.
+The near-duplicate at 2772 Santa Barbara Blvd was omitted. Source: https://www.caringdentistryofnaples.com/
