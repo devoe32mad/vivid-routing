@@ -10,6 +10,7 @@ function mount(app,{q,pool,token,checkToken,transaction,providers={}}){
  require('./funding-routes').mount(app,{q,token,checkToken,handle});
  const placementFields=(s,input)=>require('../enterprise/portal').enabled(s)?campaign.selectionParams(input):{};
  const context=async(req,query=q)=>{const s=await access(req,query),d=await campaign.load(query,s);return {s,d};};
+ require('./sponsor-fit').mount(app,{q,context,handle,checkToken});
  const plan=(d,value)=>{const p=d.plans.find(x=>x.id===id(value));if(!p)throw fail('Plan not found in your permitted records.',404);return p;};
  app.get('/org-sponsor-discovery',handle(async(req,res)=>{
    const {s,d}=await context(req);

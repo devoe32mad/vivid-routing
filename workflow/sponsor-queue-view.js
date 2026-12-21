@@ -12,6 +12,7 @@ function panel(s,placement,selection,csrf,queue,address) {
   const count=queue.ready.length;
   const card=entry=>`<article class="wf-card"><h3>${h(entry.facts.name)}</h3>
     <p>${h(entry.facts.business_type)} · ${h(entry.facts.miles)} mi</p><p>${h(entry.facts.address)}</p>
+    ${require('./sponsor-fit-view').badge('local-directory',entry.provider_id)}
     ${s.canEdit?form('review','Review business',entry.provider_id)+form('skip','Skip',entry.provider_id):''}</article>`;
   let body=`<h2>Local sponsor queue</h2><p><strong>${count} ready · ${queue.reserve} in reserve</strong></p>
     <p>Within ${radius} miles of ${h(address)}. ${queue.enabled?'Automatic refill is on.':'Automatic refill is paused.'}</p>`;
@@ -42,7 +43,7 @@ const checks=`<script>(function(){
       const next=wrapper.content.firstElementChild;
       if(next?.id!=='sponsor-queue')return;
       if(panel.isEqualNode(next))return;
-      panel.replaceWith(next);
+      panel.replaceWith(next);document.dispatchEvent(new Event('vivid-queue-updated'));
     }catch{}finally{busy=false;}
   }
   check();setInterval(check,300000);document.addEventListener('visibilitychange',check);

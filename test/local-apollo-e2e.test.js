@@ -32,12 +32,18 @@ test('SJN-style reviewed workflow on a disposable database',async t=>{
   await load('./migration/sponsor-discovery').apply(client);
   await load('./workflow/sponsor-queue').install(client);
   await load('./workflow/funding-search').install(client);
+  await load('./workflow/sponsor-fit').install(client);
   await q("UPDATE organizations SET sponsor_discovery_enabled=true,sponsor_discovery_address='3000 53rd St SW, Naples, FL 34116' WHERE id=$1",[f.org]);
   process.env.APOLLO_COMPANY_SEARCH_KEY='synthetic-only';
   process.env.VIVID_COMPANY_SEARCH_URL='https://research.example.invalid/integrations/v1/company-search';
   process.env.VIVID_COMPANY_SEARCH_SERVICE_KEY='d'.repeat(64);
-  let fundingCalls=0;
+  let fundingCalls=0,ratingCalls=0;
   global.fetch=async(url,opts)=>{
+   if(String(url)==='https://research.example.invalid/integrations/v1/sponsor-fit'){
+     ratingCalls++;
+     const {companies,placements}=JSON.parse(opts.body);
+     return Response.json({results:companies.map(c=>({id:c.id,rating:3,reason:'Local services may reach families at this placement.',placementId:placements[0].id}))});
+   }
    if(String(url)==='https://api.grants.gov/v1/api/search2'){
      fundingCalls++;
      const b=JSON.parse(opts.body);assert.deepEqual(b,{keyword:'STEM',oppStatuses:'posted|forecasted',rows:25,startRecordNum:0});
@@ -76,6 +82,19 @@ test('SJN-style reviewed workflow on a disposable database',async t=>{
  const fields=body=>Object.fromEntries([...body.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)"/g)].map(m=>[m[1],m[2]]));
  const html=async(route,cookie=own)=>{const r=await request(route,cookie);const body=await r.text();assert.equal(r.status,200,route+': '+body.slice(0,180));return body;};
  const count=async(table,where='')=>Number((await q('SELECT count(*) AS n FROM '+table+' '+where)).rows[0].n);
+ await t.test('logged-out SJN links return members and administrators to the selected workspace',async()=>{
+   for(const dest of ['/org-funding'+baseQuery+'&location_id='+f.loc,'/org-campaign-builder'+baseQuery+'&section=onboarding']){
+     const start=await request(dest);assert.equal(start.status,303);
+     const entry=start.headers.get('location'),orgForm=await html(entry,'');
+     const next=fields(orgForm);assert.equal(next.organization_id,String(f.org));assert.equal(next.return_to.replaceAll('&amp;','&'),dest);
+     const member=await request('/org-login','',{...next,return_to:dest,email:'owner-a@staging.example.invalid',password});
+     assert.equal(member.headers.get('location'),dest);assert.equal((await request(dest,member.headers.getSetCookie()[0].split(';')[0])).status,200);
+     const adminEntry=orgForm.match(/href="([^"]+)">Platform administrator sign-in/)[1].replaceAll('&amp;','&');
+     const adminForm=await html(adminEntry,'');assert.equal(fields(adminForm).return_to.replaceAll('&amp;','&'),dest);
+     const admin=await request('/login','',{email:'platform@staging.example.invalid',password,return_to:dest});
+     assert.equal(admin.headers.get('location'),dest);assert.equal((await request(dest,admin.headers.getSetCookie()[0].split(';')[0])).status,200);
+   }
+ });
  await t.test('funding uses saved geography, scopes saved results, handles outages, and reuses repeated searches',async()=>{
    const link='/org-funding'+baseQuery+'&location_id='+f.loc;
    const initial=await html(link);assert.match(initial,/Find funding/);assert.match(initial,/3000 53rd St SW/);
@@ -125,6 +144,20 @@ test('SJN-style reviewed workflow on a disposable database',async t=>{
   assert.match(page,/Caring Dentistry of Naples/i);assert.match(page,/4983 Golden Gate Pkwy/);assert.match(page,/0.6 mi/);assert.match(page,/25 companies/);
   assert.equal(await count('organization_sponsor_candidates',"WHERE provider='local-directory'"),25);
   assert.equal(await count('advertisers'),before);assert.equal(await count('organization_campaign_plans'),plans);
+ });
+ await t.test('sponsor ratings use saved facts and selected inventory, and are shared with readers after assessment',async()=>{
+   const route='/org-sponsor-discovery'+baseQuery+'&inventory_id='+f.inventory;
+   const page=await html(route);assert.match(page,/data-sponsor-fit=/);
+   const keys=[...new Set([...page.matchAll(/data-sponsor-fit="([^"]+)"/g)].map(m=>m[1]))];
+   assert.ok(keys.length>=25);
+   const endpoint='/org-sponsor-ratings'+baseQuery;
+   const body={csrf:fields(page).csrf,inventory_id:f.inventory,keys:keys[0]};
+   const post=async(cookie,input)=>{const r=await request(endpoint,cookie,input);assert.equal(r.status,200,await r.clone().text());return r.json();};
+   const reader=cookies['reader-a'],readerPage=await html(route,reader);
+   const readBody={...body,csrf:fields(readerPage).csrf};
+   const fresh=await post(reader,readBody);assert.equal(fresh[keys[0]].rating,null);assert.equal(ratingCalls,0);
+   const rated=await post(own,body);assert.equal(rated[keys[0]].rating,3);assert.ok(rated[keys[0]].placement);assert.equal(ratingCalls,1);
+   assert.deepEqual(await post(reader,readBody),rated);assert.deepEqual(await post(own,body),rated);assert.equal(ratingCalls,1);
  });
  await t.test('reviewed Advertisers uses business type boxes, including empty categories and scoped drilldown',async()=>{
   const page=await html('/org-advertisers'+baseQuery);
@@ -194,6 +227,13 @@ test('SJN-style reviewed workflow on a disposable database',async t=>{
   let state=await read();assert.equal(state.ready.length,25);assert.equal(state.reserve,25);
   const ids=state.ready.map(x=>x.provider_id);
   assert.equal(new Set(ids).size,25);
+  const ratingBody=new URLSearchParams({csrf:token,inventory_id:placementIds[0]});
+  const queueKeys=ids.slice(0,5).map(id=>'local-directory:'+id);
+  for(const key of queueKeys)ratingBody.append('keys',key);
+  const queueRatings=await request('/org-sponsor-ratings'+baseQuery,own,ratingBody);
+  assert.equal(queueRatings.status,200,await queueRatings.clone().text());
+  const scores=await queueRatings.json();
+  assert.ok(queueKeys.every(k=>scores[k].rating===3&&scores[k].placement==='Football test placement'));
   assert.ok(state.ready.every(x=>x.facts.miles<=10&&x.facts.address));
   assert.match(await html('/org-sponsor-discovery'+baseQuery+'&inventory_id='+placementIds[0]),/25 ready · 25 in reserve/);
   assert.equal(((await html(route)).match(/data-queue-action="review"/g)||[]).length,25);

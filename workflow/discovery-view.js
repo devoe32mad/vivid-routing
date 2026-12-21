@@ -1,5 +1,6 @@
 'use strict';
 const {h,url,page}=require('./view');
+const fit=require('./sponsor-fit-view');
 const hidden=(n,v)=>`<input type="hidden" name="${n}" value="${h(v)}">`;
 function list(s,d,i,rows,csrf,requestKey,provider,{defaults={},keywords='',placementSelection={},localPreview,queuePanel=''}={}){
  const selection={inventory_id:i.id,...placementSelection},placementInputs=Object.entries(placementSelection).map(([name,value])=>hidden(name,value)).join('');
@@ -27,17 +28,19 @@ function list(s,d,i,rows,csrf,requestKey,provider,{defaults={},keywords='',place
  const last=rows.searches.find(r=>r.status==='Complete'&&Array.isArray(r.provider_ids));
  const byId=new Map(rows.candidates.filter(c=>c.provider===last?.provider).map(c=>[c.provider_id,c]));
  const shown=s.sponsorDiscovery&&last?last.provider_ids.map(id=>byId.get(id)).filter(Boolean):rows.candidates;
- const resultCard=c=>`<a class="wf-card" href="${h(url(s,'/org-sponsor-candidates/'+c.id,placementSelection))}"><h3>${h(c.facts.name)}</h3><p>${h(c.facts.business_type||'Business type not recorded')} · ${h(c.provider==='local-directory'?c.facts.address:c.facts.headquarters||'Headquarters not recorded')}${c.provider==='local-directory'?' · '+h(c.facts.miles)+' mi':''}</p><p>${c.mode==='sample'?'Fictional sample · ':''}${c.plan_id?'Plan saved':'Needs review'}</p><span>${c.plan_id?'Open saved plan':'Review company'} →</span></a>`;
+ const resultCard=c=>`<a class="wf-card" href="${h(url(s,'/org-sponsor-candidates/'+c.id,placementSelection))}"><h3>${h(c.facts.name)}</h3><p>${h(c.facts.business_type||'Business type not recorded')} · ${h(c.provider==='local-directory'?c.facts.address:c.facts.headquarters||'Headquarters not recorded')}${c.provider==='local-directory'?' · '+h(c.facts.miles)+' mi':''}</p>${s.sponsorDiscovery&&c.mode==='live'?fit.badge(c.provider,c.provider_id):''}<p>${c.mode==='sample'?'Fictional sample · ':''}${c.plan_id?'Plan saved':'Needs review'}</p><span>${c.plan_id?'Open saved plan':'Review company'} →</span></a>`;
  b+=shown.map(resultCard).join('')||'<p>No saved results for this placement yet.</p>';
  b+='</div></section>'+queuePanel+'<section class="wf-panel"><h2>Search history</h2>';
  b+=rows.searches.map(r=>`<p><strong>${h(r.status)}</strong> · ${h(r.criteria.keywords)} · ${h(r.criteria.location)}${r.criteria.radius?' · '+h(r.criteria.radius)+' mi':''} · ${r.result_count} results · ${h(r.provider)}${r.mode==='sample'?' · Sample':''}<br>${h(r.error_message)} <span class="wf-muted">${h(new Date(r.created_at).toISOString())}</span></p>`).join('')||'<p>No searches yet.</p>';
  if(s.sponsorDiscovery&&last)b+=`<p>Latest completed search: ${h(last.criteria.keywords)} · ${h(last.criteria.location)} · ${last.result_count} companies.</p>`;
  b+='<p class="wf-muted">Saved companies keep their original facts for review. Repeating a search reuses the same provider identity. If a search is interrupted, submit a new search; previous results remain available.</p></section>';
+ if(s.sponsorDiscovery)b+=fit.controller(s,i,placementSelection,csrf);
  return require('../enterprise/campaign-builder').enabled(s)?require('../enterprise/campaign-builder').discovery(s,'Search sponsors',b,i.id,null,placementSelection):page(s,'Sponsor discovery',b);
 }
 function candidate(s,d,i,c,csrf,placementSelection={},contacts){
  const placementInputs=Object.entries(placementSelection).map(([name,value])=>hidden(name,value)).join('');
  let b=`<p><a href="${h(url(s,'/org-sponsor-discovery',{inventory_id:i.id,...placementSelection}))}">← Search results</a></p><section class="wf-panel"><h2>${h(c.facts.name)}</h2><p>${h(c.facts.business_type||'Business type not recorded')} · ${h(c.provider==='local-directory'?c.facts.address:c.facts.headquarters||'Headquarters not recorded')}${c.provider==='local-directory'?' · '+h(c.facts.miles)+' mi':''}</p><p>${h(c.facts.description)}</p><p>Source: ${h(c.provider)}${c.mode==='sample'?' · Fictional sample':''} · Provider record ${h(c.provider_id)}</p>${c.facts.website?`<p><a href="${h(c.facts.website)}" target="_blank" rel="noopener noreferrer">Company website →</a></p>`:''}${c.facts.source_url?`<p><a href="${h(c.facts.source_url)}" target="_blank" rel="noopener noreferrer">Company source →</a></p>`:''}<p>Confirm the business identity, local presence and contact before outreach. These results do not establish sponsorship interest or giving history.</p></section>`;
+ if(s.sponsorDiscovery && c.mode==='live')b+=fit.badge(c.provider,c.provider_id)+fit.controller(s,i,placementSelection,csrf);
  if(s.sponsorDiscovery && s.canEdit && c.mode==='live' && c.facts.website && require('./discovery-location').companyProvider(s,{})){
    b+=`<section class="wf-panel"><h2>Apollo contacts</h2><form method="post" action="${h(url(s,'/org-sponsor-candidates/'+c.id+'/contacts'))}">
    ${hidden('csrf',csrf)}${placementInputs}<button>Find contact in Apollo</button></form>`;
