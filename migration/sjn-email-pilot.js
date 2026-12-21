@@ -21,6 +21,7 @@ async function migrate() {
       follow_up_at timestamptz,
       follow_up_state text CHECK (follow_up_state IN ('pending','stopped','sending','sent','unconfirmed')),
       follow_up_id uuid UNIQUE,
+      follow_up_recorded_at timestamptz,
       reply_id uuid UNIQUE,
       replied_at timestamptz
     )`);

@@ -4,7 +4,7 @@ const pilot=require('./sjn-email-pilot');
 const reviewed=require('../enterprise/campaign-builder');
 function mount(app,{q,pool,token,checkToken,transaction,providers={}}){
  const pilotConfig=pilot.settings(process.env);
- pilot.mount(app,{q,token,checkToken,config:pilotConfig});
+ pilot.mount(app,{q,pool,transaction,token,checkToken,config:pilotConfig});
  const handle=fn=>async(req,res)=>{try{res.set('Cache-Control','private, no-store');await fn(req,res);}catch(e){if(!e.status)console.error('Campaign plan request failed:',e.code||e.message);res.status(e.status||500).send(base.h(e.status?e.message:'Unable to load this campaign plan. Please try again.'));}};
  async function editorPlan(q,s,d,i,p,input){
   if(!reviewed.enabled(s))return p;

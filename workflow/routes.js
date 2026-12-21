@@ -30,7 +30,7 @@ function mount(app,{q,pool,providers={}}){
   return next();
  }));
  app.get('/org-sponsors',show('Sponsors & Pipeline',view.pipeline));
- app.get('/org-sponsors/:id',handle(async(req,res)=>{const s=await access(req,q),d=await data.load(q,s),a=d.advertisers.find(a=>Number(a.id)===id(req.params.id));if(!a)throw fail('Sponsor not found in your permitted locations.',404);if(req.query.task&&!d.tasks.some(t=>Number(t.id)===id(req.query.task)&&t.advertiser_id===a.id))throw fail('Follow-up not found.',404);if(req.query.opportunity&&!d.opportunities.some(o=>Number(o.id)===id(req.query.opportunity)&&o.advertiser_id===a.id))throw fail('Opportunity not found.',404);res.send(view.page(s,a.name,view.detail(s,d,a,req.query,token(req))));}));
+ app.get('/org-sponsors/:id',handle(async(req,res)=>{const s=await access(req,q),d=await data.load(q,s),a=d.advertisers.find(a=>Number(a.id)===id(req.params.id));if(!a)throw fail('Sponsor not found in your permitted locations.',404);if(req.query.task&&!d.tasks.some(t=>Number(t.id)===id(req.query.task)&&t.advertiser_id===a.id))throw fail('Follow-up not found.',404);if(req.query.opportunity&&!d.opportunities.some(o=>Number(o.id)===id(req.query.opportunity)&&o.advertiser_id===a.id))throw fail('Opportunity not found.',404);res.send(view.page(s,a.name,view.detail(s,d,a,req.query,token(req))+await require('./sponsor-journey-report').timeline(q,s,a.id)));}));
  app.get('/org-workflow-settings',show('Workflow preferences',(s,d,query,t)=>view.preferences(s,d,t)));
  app.post('/org-workflow-settings',handle(async(req,res)=>{checkToken(req);const target=await transaction(pool,async query=>{const s=await access(req,query);if(!s.canManage)throw fail('Only an organization administrator can change workflow preferences.');if(!['true','false'].includes(req.body.crm_enabled)||!/^\d+$/.test(String(req.body.version)))throw fail('Check the preference values.',400);const version=Number(req.body.version),enabled=req.body.crm_enabled==='true';
  const result=await query(`INSERT INTO organization_workflow_settings(organization_id,crm_enabled,updated_by) SELECT $1,$2,$3 WHERE $4::int=0 ON CONFLICT DO NOTHING RETURNING version`,[s.organizationId,enabled,s.actor,version]);
@@ -57,6 +57,8 @@ function mount(app,{q,pool,providers={}}){
  if(!result.rows.length)throw fail('This record changed since you opened it. Reload before saving.',409);
  await query('INSERT INTO contract_activity(organization_id,advertiser_id,sales_opportunity_id,user_id,activity_type,comment) VALUES($1,$2,$3,$4,$5,$6)',[s.organizationId,r.advertiser_id,kind==='opportunity'?r.id:r.sales_opportunity_id,s.actor,kind==='opportunity'?'Sales stage changed':'Follow-up updated',description]);
  return view.url(s,'/org-sponsors/'+r.advertiser_id,{[kind]:r.id,saved:1});});res.redirect(303,target);}));
+ require('./sponsor-inquiry').mount(app,{q,pool,token,checkToken,transaction,handle});
+ require('./sponsor-journey-report').mount(app,{q,handle});
  require('./campaign-routes').mount(app,{q,pool,token,checkToken,transaction,providers});
  require('./discovery-routes').mount(app,{q,pool,token,checkToken,transaction,providers});
 }

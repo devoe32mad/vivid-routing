@@ -16,7 +16,7 @@ test('native sponsor approval email, password setup and original portal preserve
  class LocalPool{on(){}connect(){return Promise.resolve(client);}end(){return Promise.resolve();}query(sql,params,callback){if(typeof params==='function'){callback=params;params=undefined;}const r=query(sql,params);if(callback)r.then(v=>callback(null,v),callback);return r;}}
  const PgStore=load('connect-pg-simple')(load('express-session'));
  class TrackedStore extends PgStore{constructor(options){super(options);stores.push(this);}}
- class CapturedMail{constructor(){this.emails={send:async message=>{assert.match(String(message.to),/@staging\.example\.invalid$/);mail.push(message);return {data:{id:'synthetic-capture-'+mail.length},error:null};}};}}
+ class CapturedMail{constructor(){this.emails={send:async message=>{assert.ok([].concat(message.to).every(addr=>addr==='mike@vividspots.com'||/@staging\.example\.invalid$/.test(addr)));mail.push(message);return {data:{id:'synthetic-capture-'+mail.length},error:null};}};}}
  try{
   const prepared=load('./staging/prepare').prepare(root);await load('./staging/start').bootstrap(pool,prepared);
   const f=await load('./staging/workflow-fixtures').seed(pool);
@@ -24,7 +24,7 @@ test('native sponsor approval email, password setup and original portal preserve
   await query('UPDATE organization_advertising_requests SET created_advertiser_id=$1 WHERE id=$2',[f.sponsorIds[1],f.request]);
   const filename=path.join(root,'.native-handoff-test.cjs'),native=new Module(filename,module);native.filename=filename;native.paths=Module._nodeModulePaths(root);
   native.require=name=>name==='pg'?{Pool:LocalPool}:name==='connect-pg-simple'?()=>TrackedStore:name==='resend'?{Resend:CapturedMail}:load(name);
-  native._compile(require('./helpers/runtime-source')(prepared,root),filename);
+  native._compile(require('./helpers/runtime-source')(prepared,root,true),filename);
   server=await new Promise(resolve=>{const s=native.exports.app.listen(0,'127.0.0.1',()=>resolve(s));});
   const origin='http://127.0.0.1:'+server.address().port;
   const cookies=r=>r.headers.getSetCookie().map(c=>c.split(';')[0]).join('; ');
@@ -126,5 +126,6 @@ test('native sponsor approval email, password setup and original portal preserve
   await query("UPDATE users SET account_status='inactive' WHERE id=$1",[existing.created_vivid_user_id]);
   assert.equal((await request(existingPath)).status,400);
 
+  await require('./helpers/sjn-sponsor-journey')({query,request,cookies,f,password,mail});
  }finally{if(server)await new Promise(resolve=>server.close(resolve));for(const store of stores)store.close();await db.close();for(const [k,v]of Object.entries(previous))if(v===undefined)delete process.env[k];else process.env[k]=v;}
 });

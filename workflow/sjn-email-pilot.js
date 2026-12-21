@@ -48,9 +48,12 @@ function create(config, fetcher = fetch) {
     return {domain, replyId};
   }
 
-  async function send(row, followUp) {
+  async function send(row, followUp, tracked = new Map()) {
     const subject = followUp ? `Re: ${config.subject}` : config.subject;
-    const body = followUp ? `This is the scheduled SJN test follow-up. Browse available SJN sponsorships:\n${marketplace}` : config.body;
+    const body = followUp ? `This is the scheduled SJN test follow-up. Browse available SJN sponsorships:\n${marketplace}` : config.body.replace(/https:\/\/[^\s]+/g, link => {
+      const key = tracked.get(new URL(link).pathname);
+      return key ? link + '?sjn_invite=' + encodeURIComponent(key) : link;
+    });
     const response = await fetcher('https://api.resend.com/emails', {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000),
       headers: {authorization: `Bearer ${config.sendKey}`, 'content-type': 'application/json',
@@ -65,7 +68,7 @@ function create(config, fetcher = fetch) {
   return {checkReply, send};
 }
 
-function mount(app, {q, token, checkToken, config}) {
+function mount(app, {q, pool, transaction, token, checkToken, config}) {
   if (!config) return;
   const mail = create(config);
   const read = async () => (await q('SELECT * FROM organization_sjn_email_pilot WHERE organization_id=$1', [organizationId])).rows[0];
@@ -85,9 +88,22 @@ function mount(app, {q, token, checkToken, config}) {
     const row = await read();
     const status = row ? `<p>Initial email: ${h(row.initial_state)}</p><p>Follow-up: ${h(row.follow_up_state || 'Waiting for provider acceptance')}${row.follow_up_at ? ` · ${h(new Date(row.follow_up_at).toISOString())}` : ''}</p>${row.replied_at ? '<p>Reply detected. The pending follow-up was stopped.</p>' : ''}` :
       `<form method="post" action="${h(url(s, path))}"><input type="hidden" name="csrf" value="${h(token(req))}"><button>Send the SJN test email</button></form>`;
-    res.send(page(s, 'SJN email test', `<p>To ${recipient}. One test follow-up is due five days after provider acceptance. A matched reply cancels it.</p>${status}<h2>${h(config.subject)}</h2><div>${html(config.body)}</div>`));
+    const tracking = row?.initial_state === 'sent' ? `<form method="post" action="${h(url(s,path+'/links'))}"><input type="hidden" name="csrf" value="${h(token(req))}"><button>Open tracked test links</button></form>` : '';
+    res.send(page(s, 'SJN email test', `<p>To ${recipient}. One test follow-up is due five days after provider acceptance. A matched reply cancels it.</p>${status}${tracking}<h2>${h(config.subject)}</h2><div>${html(config.body)}</div>`));
   }));
 
+  app.post(path+'/links', route(async(req,res,s)=>{
+    checkToken(req);
+    const row=await read();
+    if(row?.initial_state!=='sent')throw fail('The initial test send must be confirmed first.',409);
+    const links=await require('./sponsor-journey').pilotLinks(q);
+    const placements=(await q('SELECT id,title FROM organization_opportunities WHERE organization_id=$1 AND space_id=44 AND id=ANY($2::int[])',[organizationId,[24,20,25]])).rows;
+    const choices=[...links].map(([path,id])=>{
+      const name=placements.find(p=>p.id===Number(path.split('/').pop()))?.title||'View placement';
+      return '<li><a href="'+h(path+'?sjn_invite='+id)+'">'+h(name)+'</a></li>';
+    }).join('');
+    res.send(page(s,'Tracked test links','<p>Open a placement to test the CRM activity for the SJN pilot. Links in previously delivered emails retain their original addresses.</p><ul>'+choices+'</ul>'));
+  }));
   app.post(path, route(async (req, res, s) => {
     checkToken(req);
     const {domain} = await mail.checkReply();
@@ -96,13 +112,16 @@ function mount(app, {q, token, checkToken, config}) {
     if (row) {
       let id;
       try {
-        id = await mail.send(row, false);
+        id = await mail.send(row, false, await require('./sponsor-journey').pilotLinks(q));
       } catch (error) {
         await q("UPDATE organization_sjn_email_pilot SET initial_state='unconfirmed' WHERE organization_id=$1", [organizationId]);
         throw error;
       }
-      await q(`UPDATE organization_sjn_email_pilot SET initial_state='sent',initial_id=$2,
+      await transaction(pool,async write=>{
+       await write(`UPDATE organization_sjn_email_pilot SET initial_state='sent',initial_id=$2,
         follow_up_state='pending',follow_up_at=clock_timestamp()+interval '5 days' WHERE organization_id=$1`, [organizationId, id]);
+       await require('./sponsor-journey').recordAcceptedPilot(write);
+      });
     }
     res.redirect(303, url(s, path));
   }));
@@ -116,7 +135,7 @@ function mount(app, {q, token, checkToken, config}) {
       if (row?.follow_up_state !== 'pending') return;
       const {replyId} = await mail.checkReply(row);
       if (replyId) {
-        await q(`UPDATE organization_sjn_email_pilot SET follow_up_state='stopped',reply_id=$2,replied_at=clock_timestamp()
+        await q(`UPDATE organization_sjn_email_pilot SET follow_up_state='stopped',follow_up_recorded_at=clock_timestamp(),reply_id=$2,replied_at=clock_timestamp()
           WHERE organization_id=$1 AND follow_up_state='pending'`, [organizationId, replyId]);
         return;
       }
@@ -131,7 +150,7 @@ function mount(app, {q, token, checkToken, config}) {
         await q("UPDATE organization_sjn_email_pilot SET follow_up_state='unconfirmed' WHERE organization_id=$1", [organizationId]);
         throw error;
       }
-      await q("UPDATE organization_sjn_email_pilot SET follow_up_state='sent',follow_up_id=$2 WHERE organization_id=$1", [organizationId, id]);
+      await q("UPDATE organization_sjn_email_pilot SET follow_up_state='sent',follow_up_recorded_at=clock_timestamp(),follow_up_id=$2 WHERE organization_id=$1", [organizationId, id]);
     } catch (error) {
       console.error('SJN test follow-up check:', error.code || error.name);
     } finally {

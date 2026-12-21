@@ -23,6 +23,9 @@ async function applyForRelease(client) {
   await require('../workflow/sponsor-queue').install(client);
   await require('../workflow/funding-search').install(client);
   await require('../workflow/sponsor-fit').install(client);
+  const journey=require('../workflow/sponsor-journey');
+  await journey.install(client);
+  await journey.recordAcceptedPilot(client.query.bind(client));
   const {rows:[column]}=await client.query(`SELECT udt_name,is_nullable,column_default,is_generated
     FROM information_schema.columns WHERE table_schema='public' AND table_name='organization_sponsor_searches' AND column_name='provider_ids'`);
   if(column?.udt_name!=='jsonb'||column.is_nullable!=='YES'||column.column_default!==null||column.is_generated!=='NEVER')throw Error('Unexpected sponsor result-order column shape.');

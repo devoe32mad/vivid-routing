@@ -36,6 +36,7 @@ function prepare(root){
  source=require('../enterprise/install-discovery').install(source);
  source=require('../enterprise/advertiser-types').install(source);
  source=require('./install-workspace-login').install(source);
+ source=require('./install-sponsor-journey').install(source);
  const parsedBody='app.use(express.json());';
  if(source.split(parsedBody).length!==2)throw Error('Portal theme middleware mount changed.');
  source=source.replace(parsedBody,parsedBody+'\napp.use(require("./enterprise/theme").middleware);');
