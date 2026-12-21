@@ -1,6 +1,6 @@
 'use strict';
 
-const pages=['/org-campaign-builder','/org-funding'];
+const pages=['/org-campaign-builder','/org-funding','/org-sponsor-discovery'];
 const positiveId=/^[1-9]\d{0,14}$/;
 
 // Return only a known workspace path, rebuilding its query from the URL.

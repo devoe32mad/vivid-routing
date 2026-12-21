@@ -214,10 +214,26 @@ test('SJN-style reviewed workflow on a disposable database',async t=>{
   assert.equal(await count('advertiser_relationship_tasks'),tasks);assert.equal(await count('advertiser_sales_opportunities'),ops);
   assert.equal(await count('organization_campaign_plans'),1);
  });
+ await t.test('reviewed screens share the blue portal theme and sponsor actions have visible labels',async()=>{
+  for(const path of ['/org-sponsors','/org-advertisers','/org-campaign-builder','/org-funding','/org-organization/'+f.org]){
+   const result=await html(path+baseQuery);
+   assert.equal(result.split('data-vivid-portal-styles').length,2,path);
+   if(path==='/org-sponsors')assert.match(result,/<span class="wf-cta">Open sponsor record →<\/span>/);
+  }
+ });
  await t.test('campus queue fills 25 ready, refills from reserve, and respects pause and placement scope',async()=>{
   const queueApi='/org-sponsor-queue'+baseQuery;
   const route='/org-sponsor-discovery'+baseQuery+'&inventory_id='+f.inventory;
-  const initial=await html(route);
+  const entry='/org-campaign-builder'+baseQuery+'&section=search';
+  const landing=await request(entry+'&inventory_id='+f.inventory,own);
+  assert.equal(landing.status,302);
+  const destination=landing.headers.get('location');assert.match(destination,/list=queue/);
+  const initial=await html(destination);
+  assert.equal((initial.match(/data-queue-action="review"/g)||[]).length,25);
+  assert.match(initial,/25 ready · 25 in reserve/);
+  assert.match(initial,/Customize search/);
+  assert.match((await request(entry,own)).headers.get('location'),/list=queue/);
+  assert.match(await html(entry+'&inventory_id='+f.inventory+'&sponsor_view=records'),/Your sponsor records/);
   const token=fields(initial).csrf;
   const action=async(name,values={},cookie=own)=>request(queueApi,cookie,{csrf:token,inventory_id:f.inventory,action:name,...values});
   const queue=load('./workflow/sponsor-queue'),k=[f.org,f.loc,'3000 53rd st sw, naples, fl 34116'];

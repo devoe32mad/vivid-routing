@@ -36,6 +36,9 @@ function prepare(root){
  source=require('../enterprise/install-discovery').install(source);
  source=require('../enterprise/advertiser-types').install(source);
  source=require('./install-workspace-login').install(source);
+ const parsedBody='app.use(express.json());';
+ if(source.split(parsedBody).length!==2)throw Error('Portal theme middleware mount changed.');
+ source=source.replace(parsedBody,parsedBody+'\napp.use(require("./enterprise/theme").middleware);');
  const ast=parse(source,{ecmaVersion:'latest'});
  const listeners=ast.body.filter(n=>n.type==='ExpressionStatement'&&n.expression.type==='CallExpression'&&n.expression.callee.type==='MemberExpression'&&n.expression.callee.object.name==='app'&&n.expression.callee.property.name==='listen');
  if(listeners.length!==1)throw Error('Native listener boundary changed.');

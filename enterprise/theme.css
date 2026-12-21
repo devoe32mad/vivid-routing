@@ -1,0 +1,57 @@
+/* Organization screens use the same colors as the native Vivid portal. */
+html[data-vivid-portal-theme] {
+  --vivid-blue: #2563eb; --vivid-blue-dark: #1d4ed8; --vivid-navy: #0b1f3a;
+  --vivid-text: #172033; --vivid-text-muted: #475569; --vivid-background: #f6f8fc;
+  --vivid-surface: #fff; --vivid-border: #dbe3ef; --vivid-blue-light: #eaf2ff;
+  --navy: var(--vivid-navy); --ink: var(--vivid-text); --muted: var(--vivid-text-muted);
+  --green: var(--vivid-blue); --lime: #c8dcff; --line: var(--vivid-border); --bg: var(--vivid-background);
+}
+html[data-vivid-portal-theme] body {
+  background: var(--vivid-background) !important; color: var(--vivid-text); font-family: Arial,system-ui,sans-serif;
+}
+[data-vivid-portal-theme] :is(.wf-top,.wf-hero,.ep-page-heading) {
+  background: var(--vivid-navy); color: white;
+}
+[data-vivid-portal-theme] :is(.wf-hero p,.wf-top a,.wf-brand span,.sidebar .logo,.sidebar .logo i) {color: white}
+[data-vivid-portal-theme] .school-workspace .sidebar {background: var(--vivid-navy)}
+[data-vivid-portal-theme] .school-workspace .sidebar :is(.builder-nav,.nav-heading,.bottom) {color: #dbeafe}
+[data-vivid-portal-theme] .school-workspace .sidebar .builder-nav:is(.active,:hover) {background:#19385e;color:white}
+[data-vivid-portal-theme] :is(.wf-panel,.wf-card,.workflow-card,.panel,.adv-type-card,.sr-card) {
+  background-color: white; color:var(--vivid-text); border-color:var(--vivid-border);
+}
+[data-vivid-portal-theme] :is(.wf-notice,.wf-empty,.school-inventory-source,.school-walkthrough) {
+  background: var(--vivid-blue-light); color:var(--vivid-navy); border-color:var(--vivid-border);
+}
+[data-vivid-portal-theme] :is(.wf-muted,.sr-muted,.ep-portal-label) {color:var(--vivid-text-muted)}
+[data-vivid-portal-theme] :is(.ep-organization,.eyebrow,.school-walkthrough b) {color:var(--vivid-navy)}
+[data-vivid-portal-theme] a:not([class]) {color:var(--vivid-blue-dark)}
+[data-vivid-portal-theme] .wf-top a {color:white}
+[data-vivid-portal-theme] .wf-card>span:last-child:not(.wf-cta) {color:var(--vivid-blue-dark)}
+[data-vivid-portal-theme] .wf-card:hover {border-color:var(--vivid-blue)}
+[data-vivid-portal-theme] body :is(button:not([role=switch]):not(.inventory-visual-button), input[type=submit], .btn, .choice-btn, .button, .wf-button, .wf-nav-button, .marketplace-btn, .ep-overview-return, .builder-overview-return, .school-email-cta, .wf-card>.wf-cta) {
+  box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center;
+  min-height:44px; max-width:100%; padding:10px 16px; border:1px solid transparent;
+  border-radius:10px; background:var(--vivid-blue) !important; color:white !important;
+  font:700 1rem/1.25 Arial,system-ui,sans-serif; text-align:center; text-decoration:none;
+  white-space:normal; overflow-wrap:anywhere;
+}
+[data-vivid-portal-theme] body :is(button:not([role=switch]):not(.inventory-visual-button), input[type=submit], .btn, .choice-btn, .button, .wf-button, .wf-nav-button, .marketplace-btn, .ep-overview-return, .builder-overview-return):is(:hover,:active),
+[data-vivid-portal-theme] body a:is(:hover,:focus-visible) :is(.wf-cta,.school-email-cta) {
+  background:var(--vivid-blue-dark) !important; color:white !important;
+}
+[data-vivid-portal-theme] body :is(.btn,.button,.wf-nav-button,.marketplace-btn):is(.secondary,[aria-current=page]) {background:var(--vivid-navy) !important}
+[data-vivid-portal-theme] body :is(button,input[type=submit]):disabled {background:#e2e8f0 !important;color:#475569 !important;opacity:1;cursor:not-allowed}
+[data-vivid-portal-theme] :is(a,button,input,textarea,select,summary):focus-visible {outline:3px solid #1644aa;outline-offset:3px;box-shadow:0 0 0 3px white}
+[data-vivid-portal-theme] .wf-crm-track {background:var(--vivid-blue)}
+[data-vivid-portal-theme] .wf-crm-switch[aria-checked=false] .wf-crm-track {background:#64748b}
+[data-vivid-portal-theme] .ep-body .wf-crm-control {border-left-color:var(--vivid-blue)}
+[data-vivid-portal-theme] .ep-body button.wf-crm-switch[aria-checked=true] {background:var(--vivid-blue-light);color:var(--vivid-navy);border-color:#b7cdf5}
+[data-vivid-portal-theme] [hidden] {display:none !important}
+[data-vivid-portal-theme] :is(.school-choice-bar,.wf-crm-control,.school-brief) {border-color:var(--vivid-border)}
+[data-vivid-portal-theme] .school-choice-bar {background:var(--vivid-blue-light)}
+[data-vivid-portal-theme] .school-program-card-action>span {color:var(--vivid-blue-dark)}
+[data-vivid-portal-theme] body form:is([action*="/archive"],[action*="/delete"],[action*="/deactivate"],[action*="/remove"]) :is(.btn,button),
+[data-vivid-portal-theme] body button.danger {background:#b91c1c !important;color:white !important}
+@media (forced-colors:active) {
+  [data-vivid-portal-theme] :is(.wf-cta,.wf-button,.button,button,.btn) {border:1px solid ButtonText}
+}

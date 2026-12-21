@@ -12,7 +12,16 @@ function mount(app,{q,pool,token,checkToken,transaction,providers={}}){
   return store.suggestedOptions(q,s,d,i,chosen);
  }
  const plan=(d,value)=>{const p=d.plans.find(p=>p.id===id(value));if(!p)throw fail('Campaign plan not found in your permitted records.',404);return p;};
- app.get('/org-campaign-builder',handle(async(req,res)=>{const s=await access(req,q),d=await store.load(q,s);if(req.query.inventory_id&&!d.inventory.some(i=>i.id===id(req.query.inventory_id)))throw fail('Placement not found.',404);token(req);const testPath=pilotConfig&&s.canManage&&s.organizationId===pilot.organizationId?pilot.path:null;if(!reviewed.enabled(s))return res.send(view.list(s,d,req.query,testPath));
+ app.get('/org-campaign-builder',handle(async(req,res)=>{const s=await access(req,q),d=await store.load(q,s);if(req.query.inventory_id&&!d.inventory.some(i=>i.id===id(req.query.inventory_id)))throw fail('Placement not found.',404);token(req);
+  const searchRequested=req.query.section==='search'||(!req.query.section&&req.query.inventory_id);
+  if(s.sponsorDiscovery&&searchRequested&&req.query.sponsor_view!=='records'&&!Object.hasOwn(req.query,'search')){
+   const item=req.query.inventory_id?d.inventory.find(i=>i.id===id(req.query.inventory_id)):d.inventory.find(store.available);
+   if(item&&store.available(item)){
+    const selection=reviewed.enabled(s)?store.selectionParams(req.query):{};
+    return res.redirect(base.url(s,'/org-sponsor-discovery',{inventory_id:item.id,...selection,list:'queue'}));
+   }
+  }
+  const testPath=pilotConfig&&s.canManage&&s.organizationId===pilot.organizationId?pilot.path:null;if(!reviewed.enabled(s))return res.send(view.list(s,d,req.query,testPath));
   s.pilotPath=testPath;
   if(testPath&&req.query.section==='follow-ups')d.pilot=(await q('SELECT initial_state,follow_up_state,follow_up_at FROM organization_sjn_email_pilot WHERE organization_id=$1',[s.organizationId])).rows[0];
   res.send(reviewed.list(s,d,req.query));}));

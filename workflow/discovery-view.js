@@ -2,9 +2,20 @@
 const {h,url,page}=require('./view');
 const fit=require('./sponsor-fit-view');
 const hidden=(n,v)=>`<input type="hidden" name="${n}" value="${h(v)}">`;
+function queueLanding(s,i,selection,csrf,panel,address){
+ const ctx={inventory_id:i.id,...selection};
+ const controls=`<nav class="wf-toolbar" aria-label="Sponsor search options">
+   <a class="wf-button" href="${h(url(s,'/org-sponsor-discovery',ctx))}">Customize search</a>
+   <a href="${h(url(s,'/org-campaign-builder',{section:'search',...ctx,sponsor_view:'records'}))}">Your sponsor records</a>
+   <a href="${h(url(s,'/org-campaign-builder',{section:'inventory'}))}">Change placement</a></nav>`;
+ const empty=address?'Choose an available placement to see local prospects.':'Save a street address for this organization or location to see local prospects.';
+ const body=`<p><strong>${h(i.title)}</strong> · ${h(i.location_name)}</p>${controls}${panel||'<p>'+empty+'</p>'}`+fit.controller(s,i,selection,csrf);
+ const reviewed=require('../enterprise/campaign-builder');
+ return reviewed.enabled(s)?reviewed.discovery(s,'Search sponsors',body,i.id,null,selection):page(s,'Search sponsors',body);
+}
 function list(s,d,i,rows,csrf,requestKey,provider,{defaults={},keywords='',placementSelection={},localPreview,queuePanel=''}={}){
  const selection={inventory_id:i.id,...placementSelection},placementInputs=Object.entries(placementSelection).map(([name,value])=>hidden(name,value)).join('');
- const sample=provider?.mode==='sample';let b=`<p><a href="${h(url(s,'/org-campaign-builder',selection))}">← Choose a sponsor</a></p><section class="wf-panel"><h2>Find sponsors for ${h(i.title)}</h2><p>${h(i.location_name)}</p><p>Search for companies, review their identity and business type, then prepare a sponsor plan.</p>`;
+ const sample=provider?.mode==='sample';let b=`<p><a href="${h(s.sponsorDiscovery?url(s,'/org-sponsor-discovery',{...selection,list:'queue'}):url(s,'/org-campaign-builder',selection))}">← ${s.sponsorDiscovery?'Local sponsor queue':'Choose a sponsor'}</a></p><section class="wf-panel"><h2>Find sponsors for ${h(i.title)}</h2><p>${h(i.location_name)}</p><p>Search for companies, review their identity and business type, then prepare a sponsor plan.</p>`;
  if(s.sponsorDiscovery&&!require('../enterprise/campaign-builder').enabled(s))b+='<p><a href="'+h(url(s,'/org-funding',{location_id:i.space_id}))+'">Find funding</a></p>';
  if(keywords)b+='<p class="wf-muted">Search keyword prefilled for review. Change it or confirm it before running a search.</p>';
  if(s.sponsorDiscovery)b+=`<p><strong>Organization search address</strong><br>${h(defaults.address||'Add an organization address or select a location with a saved address.')}</p>`;
@@ -60,4 +71,4 @@ function assistance(s,p,rows,csrf,provider){const sample=provider?.mode==='sampl
  if(rows.some(x=>x.plan_version!==p.version))b+='<p class="wf-muted">Earlier suggestions are retained in the audit record. Only a suggestion for the current saved version can be applied.</p>';
  return b+'</section>';
 }
-module.exports={list,candidate,assistance};
+module.exports={list,queueLanding,candidate,assistance};
