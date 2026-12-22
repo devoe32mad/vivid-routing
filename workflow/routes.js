@@ -57,6 +57,7 @@ function mount(app,{q,pool,providers={}}){
  if(!result.rows.length)throw fail('This record changed since you opened it. Reload before saving.',409);
  await query('INSERT INTO contract_activity(organization_id,advertiser_id,sales_opportunity_id,user_id,activity_type,comment) VALUES($1,$2,$3,$4,$5,$6)',[s.organizationId,r.advertiser_id,kind==='opportunity'?r.id:r.sales_opportunity_id,s.actor,kind==='opportunity'?'Sales stage changed':'Follow-up updated',description]);
  return view.url(s,'/org-sponsors/'+r.advertiser_id,{[kind]:r.id,saved:1});});res.redirect(303,target);}));
+ require('./follow-up-assignment').mount(app,{q,pool,handle,token,checkToken,transaction});
  require('./sponsor-inquiry').mount(app,{q,pool,token,checkToken,transaction,handle});
  require('./sponsor-journey-report').mount(app,{q,handle});
  require('./campaign-routes').mount(app,{q,pool,token,checkToken,transaction,providers});
