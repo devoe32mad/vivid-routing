@@ -25,6 +25,7 @@ async function migrate() {
       reply_id uuid UNIQUE,
       replied_at timestamptz
     )`);
+    await pool.query('ALTER TABLE organization_sjn_email_pilot ADD COLUMN IF NOT EXISTS prior_result jsonb');
     await pool.query('SELECT reply_domain, initial_state, follow_up_at FROM organization_sjn_email_pilot LIMIT 0');
   } finally {
     await pool.end();
