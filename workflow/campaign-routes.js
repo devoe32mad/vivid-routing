@@ -1,11 +1,15 @@
 'use strict';
 const {access,fail,id}=require('./access'),store=require('./campaign-store'),view=require('./campaign-view'),base=require('./view');
 const pilot=require('./sjn-email-pilot');
+const outreachTemplates=require('./sjn-outreach-templates');
 const reviewed=require('../enterprise/campaign-builder');
 function mount(app,{q,pool,token,checkToken,transaction,providers={}}){
  const pilotConfig=pilot.settings(process.env);
  pilot.mount(app,{q,pool,transaction,token,checkToken,config:pilotConfig});
  const handle=fn=>async(req,res)=>{try{res.set('Cache-Control','private, no-store');await fn(req,res);}catch(e){if(!e.status)console.error('Campaign plan request failed:',e.code||e.message);res.status(e.status||500).send(base.h(e.status?e.message:'Unable to load this campaign plan. Please try again.'));}};
+ outreachTemplates.mount(app,{q,token,checkToken,handle,page:(s,title,body)=>reviewed.enabled(s)
+  ? reviewed.shell(s,title,`<div class="school-start"><h1>${base.h(title)}</h1></div>${body}`,{section:'templates'})
+  : base.page(s,title,`<p><a href="${base.h(base.url(s,'/org-campaign-builder'))}">← Campaign Builder</a></p>${body}`)});
  async function editorPlan(q,s,d,i,p,input){
   if(!reviewed.enabled(s))return p;
   const chosen=s.canEdit?store.withInventorySelection(d,i,p,input):p;
