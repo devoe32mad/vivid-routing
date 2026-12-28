@@ -18,35 +18,35 @@ const dollars = new Intl.NumberFormat('en-US', {style: 'currency', currency: 'US
 
 const templates = [
   {
-    key: 'neighborhood-diner', label: 'Neighborhood diner or café', lead: campus,
+    key: 'neighborhood-diner', label: 'Café or Diner · Car Line Fence', lead: campus,
     subject: p => `A ${school} sponsorship idea for ${p.business}`,
     opening: p => `I thought a campus placement could help ${p.business} reach local families as they plan where to stop for breakfast or lunch.`,
     offer: p => `The ${p.title} ${cost(p)} and puts your business’s name in front of families during drop-off and pickup. If you’d prefer to reach families around games or through the school magazine, those options are available to review too.`,
     closing: 'Would you be open to taking a look at the fence placement?'
   },
   {
-    key: 'real-estate', label: 'Real estate agent or brokerage', lead: magazine,
+    key: 'real-estate', label: 'Real Estate · Celtic Nation Magazine', lead: magazine,
     subject: p => `${p.contact ? p.contact + ', a' : 'A'} magazine placement with the SJN community`,
     opening: () => `I thought Celtic Nation Magazine could be a good way to introduce yourself to ${school} families and alumni who may be planning a move locally.`,
     offer: p => `SJN offers a full-page print and digital ad${p.term ? ' for ' + p.term : ''}. You could use the space for a photo, a short introduction, and a link to your site. ${p.rate ? `The listed price is ${p.rate}.` : 'I’d be happy to confirm pricing and timing if you’re interested.'}`,
     closing: 'Would you like me to send the ad specifications?'
   },
   {
-    key: 'insurance-campus', label: 'Insurance agency · Campus visibility', lead: campus,
+    key: 'insurance-campus', label: 'Insurance Agency · Car Line Fence', lead: campus,
     subject: p => `Year-round visibility for ${p.business} at SJN`,
     opening: () => `I thought a campus placement at ${school} could help nearby families keep your agency in mind.`,
     offer: p => `The ${p.title} ${cost(p)}. The sign gives parents a chance to see your agency’s name during their regular school routine and remember it when they need a local agent.`,
     closing: 'Would you like me to confirm availability and send over the sign details?'
   },
   {
-    key: 'insurance-athletics', label: 'Insurance agency · Athletics sponsorship', lead: football,
+    key: 'insurance-athletics', label: 'Insurance Agency · Football Stadium', lead: football,
     subject: p => `${p.contact ? p.contact + ', a' : 'A'} Celtics football sponsorship for ${p.business}`,
     opening: p => `I thought sponsoring Celtics football might be a good way for ${p.business} to support a school in the community you serve.`,
     offer: p => `The ${p.title} ${cost(p)} and reaches SJN families, alumni, and visiting teams during football season.`,
     closing: 'Would you be interested in seeing where your agency would be featured?'
   },
   {
-    key: 'group-dining', label: 'Restaurant with group dining', lead: football,
+    key: 'group-dining', label: 'Restaurant Group Dining · Football Stadium', lead: football,
     subject: () => `A game-day dining partnership with ${school}`,
     opening: p => `I thought of ${p.business} as a nearby option for SJN team dinners and family meals around games.`,
     offer: p => `The ${p.title} ${cost(p)}. It gives you a way to support local athletics and introduce the restaurant to families and visiting teams. The placement could highlight your group dining menu.`,
@@ -113,7 +113,7 @@ async function availableOffers(q) {
 }
 
 function cards(drafts) {
-  return drafts.map((d, i) => `<section class="panel wf-panel" id="draft-${i + 1}"><h2>${h(d.p.business)}</h2><p>${h(d.template.label)}</p>${d.unavailable
+  return drafts.map((d, i) => `<section class="panel wf-panel" id="draft-${i + 1}"><h2>${h(d.template.label)}</h2><p>Business: ${h(d.p.business)}</p>${d.unavailable
     ? '<p>The featured placement is currently unavailable. Recheck inventory before using this template.</p>'
     : `<label>Subject<input type="text" value="${h(d.subject)}"></label><label>Message<textarea rows="16">${h(d.body)}</textarea></label>`}</section>`).join('');
 }
@@ -135,7 +135,7 @@ function mount(app, {q, token, checkToken, handle, page}) {
     const {market, offers} = await availableOffers(q);
     const render = (drafts, p) => res.send(page(s, 'Outreach templates', `
       <p>Edit and copy these draft previews. This page does not send or schedule email.</p>
-      ${drafts.length > 1 ? `<nav aria-label="Draft previews">${drafts.map((d, i) => `<p><a href="#draft-${i + 1}">${h(d.p.business)}</a></p>`).join('')}</nav>` : ''}
+      ${drafts.length > 1 ? `<nav aria-label="Draft previews">${drafts.map((d, i) => `<p><a href="#draft-${i + 1}">${h(d.template.label)}</a></p>`).join('')}</nav>` : ''}
       ${cards(drafts)}${form(s, token(req), p)}`));
     await handler(req, {market, offers, render});
   });
